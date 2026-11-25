@@ -1,8 +1,10 @@
 # Third-party notices and corresponding source
 
-This file supplements the third-party notices in `LICENSE`. The MIT license
-for WeKnora's own code does not replace the licenses of third-party components.
-Keep this file, `LICENSE`, and the `licenses/` directory with redistributed
+This file supplements the third-party notices in
+[`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt). `LICENSE` contains
+only the MIT license for WeKnora's own code and does not replace the licenses
+of third-party components. Keep this file, `LICENSE`,
+`THIRD_PARTY_LICENSES.txt`, and the `licenses/` directory with redistributed
 backend and desktop packages. `scripts/copy-licenses.sh` adds checksum-verified
 source archives at packaging time; they are not stored in this Git repository.
 Container distributions include the complete bundle in `/app`;

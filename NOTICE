@@ -1,0 +1,43 @@
+MSTC (weknora-mcts)
+===================
+
+This repository is a modified distribution of WeKnora.
+
+Upstream work
+-------------
+WeKnora, version 0.9.0
+Copyright (C) 2026 Tencent.
+https://github.com/Tencent/WeKnora
+
+WeKnora is licensed under the MIT License. The license text is in LICENSE; the
+third-party license texts and notices that accompany it are in
+THIRD_PARTY_LICENSES.txt, THIRD_PARTY_NOTICES.md and the licenses/ directory.
+
+Modifications in this distribution
+----------------------------------
+Copyright (C) 2026 Team-MakerClan.
+https://github.com/Team-MakerClan/weknora-mcts
+
+The source in this repository differs from upstream WeKnora. The modifications
+made here include, at a minimum:
+
+- The distribution is presented under the name MSTC, with documentation and
+  operations guidance rewritten for recipients of a deployment package.
+- A switchable knowledge-inference layer built on Monte Carlo Tree Search:
+  candidate discovery, search, coarse filtering, final judgement, persisted
+  inferred links, and retrieval enhancement, exposed as presets (default:
+  `assist`).
+- An OpenDecider coarse-gate model and adjusted MCTS scoring used as the
+  default judging path.
+- Wiki-first agent tools, inferred-link expansion, and MCP-side reranking in
+  the retrieval pipeline.
+
+No third-party component was modified by this distribution unless stated in
+THIRD_PARTY_NOTICES.md.
+
+Trademarks
+----------
+This distribution is not affiliated with, endorsed by, or sponsored by
+Tencent. "WeKnora", "Tencent" and other names and marks are the property of
+their respective owners and are used only to describe the origin of this
+work.
