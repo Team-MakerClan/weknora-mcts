@@ -1,5 +1,11 @@
 # MSTC Knowledge Base
 
+<p align="center">
+  <img src="docs/assets/flower-cat.png" alt="flower-cat logo" width="104">
+</p>
+
+<p align="center"><sub>Codename <strong>flower-cat</strong></sub></p>
+
 **English** · [简体中文](./README_CN.md)
 
 **MSTC is a modified version based on Tencent's open-source [WeKnora](https://github.com/Tencent/WeKnora), with respect and thanks to the original project and its contributors.** It is designed for private deployment and provides document parsing, knowledge-base management, semantic search, cited question answering, wiki organization, and multi-user workspace management. Model services are configured by the operator, and business data remains in the operator's environment.

@@ -1,5 +1,11 @@
 # MSTC 知识库系统
 
+<p align="center">
+  <img src="docs/assets/flower-cat.png" alt="flower-cat logo" width="104">
+</p>
+
+<p align="center"><sub>代号 <strong>flower-cat</strong></sub></p>
+
 [English](./README.md) · **简体中文**
 
 **MSTC 是基于腾讯开源 [WeKnora](https://github.com/Tencent/WeKnora) 的改版，感谢并致敬原项目及其贡献者。** 本系统面向私有化部署，提供文档解析、知识库管理、语义检索、带引用问答、Wiki 整理、多用户与空间管理等能力。模型服务由部署方自行配置，业务数据保存在部署方自己的环境中。
