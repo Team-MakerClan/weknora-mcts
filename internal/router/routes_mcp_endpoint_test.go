@@ -100,7 +100,7 @@ func TestPublishedMCPRouteProtocolAndAuthorization(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("LOCAL_STORAGE_BASE_DIR", t.TempDir())
 	srv := mcpserver.NewServer(&protocolKBService{}, nil, nil, &protocolWikiService{}, nil, nil, nil, nil,
-		nil, nil, nil, nil, nil, nil, nil, nil)
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	r := NewRouter(RouterParams{
 		Config: &config.Config{Tenant: &config.TenantConfig{}}, SystemHandler: &handler.SystemHandler{},
 		MCPServer: srv, MCPEndpointService: &protocolEndpointService{}, TenantService: &protocolTenantService{},
@@ -276,7 +276,7 @@ func TestMCPEndpointRoutesDeclareValidAPIKeyPolicies(t *testing.T) {
 	engine := gin.New()
 	v1 := engine.Group("/api/v1")
 	g := &rbacGuards{}
-	RegisterMCPEndpointRoutes(v1, handler.NewMCPEndpointHandler(nil), g)
+	RegisterMCPEndpointRoutes(v1, handler.NewMCPEndpointHandler(nil, nil), g)
 	g.assertAPIKeyPoliciesMatchRoutes(engine)
 
 	routes := map[string]bool{}
@@ -308,7 +308,7 @@ type stubMCPEndpointServiceForRoutes struct {
 func TestMCPServerRoutesAreMountedAndReported(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	srv := mcpserver.NewServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	srv := mcpserver.NewServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	RegisterMCPServerRoutes(engine, srv, &stubMCPEndpointServiceForRoutes{}, nil)
 
 	routes := map[string]bool{}
@@ -322,7 +322,7 @@ func TestMCPServerRoutesAreMountedAndReported(t *testing.T) {
 	}
 
 	params := RouterParams{
-		MCPEndpointHandler: handler.NewMCPEndpointHandler(nil),
+		MCPEndpointHandler: handler.NewMCPEndpointHandler(nil, nil),
 		MCPEndpointService: &stubMCPEndpointServiceForRoutes{},
 		MCPServer:          srv,
 	}

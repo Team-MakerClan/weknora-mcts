@@ -1332,6 +1332,13 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 		payload.KnowledgeBaseID, len(rows), len(affectedSlugs), deletedFolders, pruneDeferred, indexRebuilt, rescheduled,
 		time.Since(startedAt).Round(time.Millisecond),
 	)
+	// Once the KB's ingest has fully settled (nothing left to reschedule), let
+	// MCTS inference run against the now-stable wiki. Only the final pass
+	// fires so a multi-round finalize doesn't enqueue a run per pass; the
+	// trigger itself dedups pending/running runs and is disabled by default.
+	if !rescheduled {
+		s.triggerInference(ctx, payload)
+	}
 	return nil
 }
 

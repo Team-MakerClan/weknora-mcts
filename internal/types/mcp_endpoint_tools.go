@@ -20,6 +20,7 @@ const (
 // external contract is simpler (one query, server-side session handling).
 const (
 	MCPEndpointToolListKnowledgeBases = "list_knowledge_bases"
+	MCPEndpointToolSearch             = "search"
 	MCPEndpointToolSearchKnowledge    = "search_knowledge"
 	MCPEndpointToolGrepChunks         = "grep_chunks"
 	MCPEndpointToolListDocuments      = "list_documents"
@@ -47,6 +48,7 @@ type MCPEndpointToolDefinition struct {
 // mcpEndpointToolCatalog is the ordered catalog. Order is the display order.
 var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolListKnowledgeBases, Group: MCPEndpointToolGroupRetrieve},
+	{Name: MCPEndpointToolSearch, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolSearchKnowledge, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolGrepChunks, Group: MCPEndpointToolGroupRetrieve},
 	{Name: MCPEndpointToolListDocuments, Group: MCPEndpointToolGroupRetrieve},
@@ -60,11 +62,23 @@ var mcpEndpointToolCatalog = []MCPEndpointToolDefinition{
 	{Name: MCPEndpointToolDeleteDocument, Group: MCPEndpointToolGroupIngest, Destructive: true},
 }
 
-// MCPEndpointToolCatalog returns a copy of the ordered tool catalog.
-func MCPEndpointToolCatalog() []MCPEndpointToolDefinition {
-	out := make([]MCPEndpointToolDefinition, len(mcpEndpointToolCatalog))
-	copy(out, mcpEndpointToolCatalog)
+// MCPEndpointToolCatalogFor returns the ordered tool catalog, optionally
+// including the merged `search` entry. includeMergedSearch must match the
+// server's wiki_first switch so settings and tools/list never disagree.
+func MCPEndpointToolCatalogFor(includeMergedSearch bool) []MCPEndpointToolDefinition {
+	out := make([]MCPEndpointToolDefinition, 0, len(mcpEndpointToolCatalog))
+	for _, def := range mcpEndpointToolCatalog {
+		if def.Name == MCPEndpointToolSearch && !includeMergedSearch {
+			continue
+		}
+		out = append(out, def)
+	}
 	return out
+}
+
+// MCPEndpointToolCatalog returns a copy of the full ordered tool catalog.
+func MCPEndpointToolCatalog() []MCPEndpointToolDefinition {
+	return MCPEndpointToolCatalogFor(true)
 }
 
 // MCPEndpointToolGroups returns the groups in display order.
@@ -77,16 +91,23 @@ func MCPEndpointToolGroups() []MCPEndpointToolGroup {
 	}
 }
 
-// DefaultMCPEndpointTools is the allowlist a new endpoint starts with: every
-// read-only tool, nothing that writes.
-func DefaultMCPEndpointTools() []string {
-	out := make([]string, 0, len(mcpEndpointToolCatalog))
-	for _, def := range mcpEndpointToolCatalog {
+// DefaultMCPEndpointToolsFor is the allowlist a new endpoint starts with:
+// every read-only tool, nothing that writes. includeMergedSearch follows the
+// same wiki_first switch as MCPEndpointToolCatalogFor.
+func DefaultMCPEndpointToolsFor(includeMergedSearch bool) []string {
+	catalog := MCPEndpointToolCatalogFor(includeMergedSearch)
+	out := make([]string, 0, len(catalog))
+	for _, def := range catalog {
 		if !def.Destructive {
 			out = append(out, def.Name)
 		}
 	}
 	return out
+}
+
+// DefaultMCPEndpointTools returns the full read-only allowlist.
+func DefaultMCPEndpointTools() []string {
+	return DefaultMCPEndpointToolsFor(true)
 }
 
 // LookupMCPEndpointTool returns the catalog entry for name.

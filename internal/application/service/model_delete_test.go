@@ -53,6 +53,11 @@ func (s *stubKBRepoForModelDelete) UpdateKnowledgeBase(context.Context, *types.K
 	return nil
 }
 func (s *stubKBRepoForModelDelete) DeleteKnowledgeBase(context.Context, string) error { return nil }
+func (s *stubKBRepoForModelDelete) DeleteKnowledgeBaseWithOutbox(
+	context.Context, string, *types.MCTSInferenceOutbox,
+) error {
+	return nil
+}
 func (s *stubKBRepoForModelDelete) CountByVectorStoreID(context.Context, *gorm.DB, uint64, string) (int64, error) {
 	return 0, nil
 }

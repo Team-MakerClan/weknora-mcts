@@ -71,6 +71,9 @@ type knowledgeService struct {
 	kbShareService  interfaces.KBShareService
 	imageResolver   *docparser.ImageResolver
 	taskPendingRepo interfaces.TaskPendingOpsRepository
+	// outboxRepo records inference intents for KB transfers so a later
+	// archive/transfer cannot silently drop the trigger.
+	outboxRepo interfaces.InferenceOutboxRepository
 
 	// In-memory fallbacks for Lite mode (no Redis)
 	memFAQProgress      sync.Map // taskID -> *types.FAQImportProgress
@@ -119,6 +122,7 @@ func NewKnowledgeService(
 	wikiRepo interfaces.WikiPageRepository,
 	wikiService interfaces.WikiPageService,
 	taskPendingRepo interfaces.TaskPendingOpsRepository,
+	outboxRepo interfaces.InferenceOutboxRepository,
 	spanTracker SpanTracker,
 	audit interfaces.AuditLogService,
 ) (interfaces.KnowledgeService, error) {
@@ -148,6 +152,7 @@ func NewKnowledgeService(
 		wikiRepo:        wikiRepo,
 		wikiService:     wikiService,
 		taskPendingRepo: taskPendingRepo,
+		outboxRepo:      outboxRepo,
 		spanTracker:     spanTracker,
 		audit:           audit,
 	}, nil

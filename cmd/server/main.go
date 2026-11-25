@@ -75,6 +75,10 @@ func main() {
 	// admin). Best-effort: never aborts startup — see bootstrap.go.
 	runStartupBootstrap(c)
 
+	// Start the MCTS coarse gate (OpenDecider-nano sidecar). Optional by
+	// default, so a missing model only degrades to bypass.
+	runDeciderBoot(c)
+
 	// Run application
 	err := c.Invoke(func(
 		cfg *config.Config,

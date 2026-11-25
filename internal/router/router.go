@@ -68,6 +68,8 @@ type RouterParams struct {
 	AuthHandler                  *handler.AuthHandler
 	InitializationHandler        *handler.InitializationHandler
 	SystemHandler                *handler.SystemHandler
+	DeciderHandler               *handler.DeciderHandler
+	OutboxHandler                *handler.OutboxHandler
 	MCPServiceHandler            *handler.MCPServiceHandler
 	MCPCredentialsHandler        *handler.MCPCredentialsHandler
 	MCPOAuthHandler              *handler.MCPOAuthHandler
@@ -95,6 +97,7 @@ type RouterParams struct {
 	DataSourceCredentialsHandler *handler.DataSourceCredentialsHandler
 	WeKnoraCloudHandler          *handler.WeKnoraCloudHandler
 	WikiPageHandler              *handler.WikiPageHandler
+	WikiInferenceHandler         *handler.WikiInferenceHandler
 	MemoryHandler                *handler.MemoryHandler
 	AutomationHandler            *handler.AutomationHandler
 	HostSandbox                  service.HostSandboxManager
@@ -150,6 +153,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
+
+	// Gate readiness: 503 only when decider.required=true and the sidecar is
+	// not ready. Optional gates always report 200 and bypass=true.
+	if params.DeciderHandler != nil {
+		r.GET("/ready", params.DeciderHandler.GetReady)
+	}
 
 	// Swagger API 文档（仅在非生产环境下启用）
 	// 通过 GIN_MODE 环境变量判断：release 模式下禁用 Swagger
@@ -332,9 +341,22 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterDataSourceRoutes(v1, params.DataSourceHandler, params.DataSourceCredentialsHandler, rbacGuards)
 		RegisterWeKnoraCloudRoutes(v1, params.WeKnoraCloudHandler, rbacGuards)
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
+		if params.WikiInferenceHandler != nil {
+			RegisterWikiInferenceRoutes(v1, params.WikiInferenceHandler, rbacGuards)
+		}
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
+
+		// Coarse-gate status (state, model, bypass flag, counters).
+		if params.DeciderHandler != nil {
+			v1.GET("/system/decider", rbacGuards.Viewer(), params.DeciderHandler.GetStatus)
+		}
+		if params.OutboxHandler != nil {
+			v1.GET("/system/mcts/outbox", rbacGuards.SystemAdmin(), params.OutboxHandler.List)
+			v1.GET("/system/mcts/outbox/stats", rbacGuards.SystemAdmin(), params.OutboxHandler.GetStats)
+			v1.POST("/system/mcts/outbox/:id/replay", rbacGuards.SystemAdmin(), params.OutboxHandler.Replay)
+		}
 
 		// Fail fast if any declared API-key policy points at a route
 		// template that does not actually exist (typo / path drift). A

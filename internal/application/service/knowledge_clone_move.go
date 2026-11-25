@@ -222,6 +222,42 @@ func cleanupCopiedObjects(ctx context.Context, svc interfaces.FileService, relea
 	deleteExtractedImages(ctx, svc, releaser, paths)
 }
 
+// recordInferenceIntents writes migrate/migrate_source outbox rows for the KBs
+// touched by a transfer. When mcts is off the rows are terminal
+// skipped(mcts_disabled), so a disabled deployment never accumulates a backlog.
+func (s *knowledgeService) recordInferenceIntents(
+	ctx context.Context, tenantID uint64, reasons map[string]string,
+) {
+	if s.outboxRepo == nil || len(reasons) == 0 {
+		return
+	}
+	now := time.Now()
+	mctsOn := s.config != nil && s.config.MCTS != nil && s.config.MCTS.Enabled
+	rows := make([]*types.MCTSInferenceOutbox, 0, len(reasons))
+	for kbID, reason := range reasons {
+		row := &types.MCTSInferenceOutbox{
+			TenantID:        tenantID,
+			KnowledgeBaseID: kbID,
+			Reason:          reason,
+			Status:          types.InferenceOutboxPending,
+			DedupeKey:       types.OutboxDedupeKey(kbID, reason, now, 10*time.Minute),
+			RequestedAt:     now,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		if !mctsOn {
+			row.Status = types.InferenceOutboxSkipped
+			row.SkipReason = types.InferenceSkipMCTSDisabled
+			row.CompletedAt = &now
+		}
+		rows = append(rows, row)
+	}
+	if err := s.outboxRepo.Insert(ctx, rows); err != nil {
+		// The transfer already succeeded; a missing intent row must not fail it.
+		logger.Warnf(ctx, "[MCTS] record transfer inference intents: %v", err)
+	}
+}
+
 func (s *knowledgeService) CloneKnowledgeBase(ctx context.Context, srcID, dstID string) error {
 	source, target, err := s.kbService.CopyKnowledgeBase(ctx, srcID, dstID)
 	if err != nil {
@@ -642,6 +678,13 @@ func (s *knowledgeService) ProcessKBClone(ctx context.Context, t *asynq.Task) er
 	// when the clone created the knowledge base, and the refresh helper
 	// would reject it.
 	_ = requestKnowledgeBaseProfileRefresh(ctx, s.task, dstKB, false)
+
+	// A clone creates content in the target, so the target needs an inference
+	// pass; the source is recorded too in case the clone changed visibility.
+	s.recordInferenceIntents(ctx, payload.TenantID, map[string]string{
+		payload.TargetID: types.InferenceReasonMigrate,
+		payload.SourceID: types.InferenceReasonMigrateSource,
+	})
 
 	logger.Infof(ctx, "KB clone task completed: %s", payload.TaskID)
 	recordKBActivity(ctx, s.audit, payload.TenantID, payload.TargetID, types.AuditActionKBCloneCompleted,
@@ -1260,6 +1303,11 @@ func (s *knowledgeService) ProcessKnowledgeMove(ctx context.Context, t *asynq.Ta
 	// the description aggregation is concerned.
 	_ = requestKnowledgeBaseProfileRefresh(ctx, s.task, sourceKB, false)
 	_ = requestKnowledgeBaseProfileRefresh(ctx, s.task, targetKB, false)
+	// Both KBs changed: the source lost documents and the target gained them.
+	s.recordInferenceIntents(ctx, payload.TenantID, map[string]string{
+		targetKB.ID: types.InferenceReasonMigrate,
+		sourceKB.ID: types.InferenceReasonMigrateSource,
+	})
 	return nil
 }
 

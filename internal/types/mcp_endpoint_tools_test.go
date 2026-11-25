@@ -30,6 +30,68 @@ func TestDefaultMCPEndpointToolsExcludesDestructive(t *testing.T) {
 	}
 }
 
+func TestSearchToolIsCataloguedAsRetrieve(t *testing.T) {
+	def, ok := LookupMCPEndpointTool(MCPEndpointToolSearch)
+	if !ok {
+		t.Fatal("merged search tool must be in the catalog")
+	}
+	if def.Group != MCPEndpointToolGroupRetrieve || def.Destructive {
+		t.Fatalf("search must be a non-destructive retrieve tool, got %+v", def)
+	}
+	found := false
+	for _, name := range DefaultMCPEndpointTools() {
+		if name == MCPEndpointToolSearch {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("search must be part of the default endpoint allowlist")
+	}
+}
+
+func TestMCPEndpointToolCatalogForGatesMergedSearch(t *testing.T) {
+	contains := func(names []string, want string) bool {
+		for _, name := range names {
+			if name == want {
+				return true
+			}
+		}
+		return false
+	}
+	catalogHas := func(defs []MCPEndpointToolDefinition, want string) bool {
+		for _, def := range defs {
+			if def.Name == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	full := MCPEndpointToolCatalogFor(true)
+	if !catalogHas(full, MCPEndpointToolSearch) {
+		t.Fatal("enabled catalog must list the merged search tool")
+	}
+	gated := MCPEndpointToolCatalogFor(false)
+	if catalogHas(gated, MCPEndpointToolSearch) {
+		t.Fatal("disabled catalog must hide the merged search tool")
+	}
+	if len(gated) != len(full)-1 {
+		t.Fatalf("gated catalog has %d entries, want %d", len(gated), len(full)-1)
+	}
+	if !contains(DefaultMCPEndpointToolsFor(true), MCPEndpointToolSearch) {
+		t.Fatal("enabled defaults must include search")
+	}
+	if contains(DefaultMCPEndpointToolsFor(false), MCPEndpointToolSearch) {
+		t.Fatal("disabled defaults must exclude search")
+	}
+	// The static catalog keeps the entry so stored allowlists survive a
+	// feature toggle.
+	if !catalogHas(MCPEndpointToolCatalog(), MCPEndpointToolSearch) {
+		t.Fatal("zero-arg catalog must stay the full catalog")
+	}
+}
+
 func TestMCPEndpointCapabilitiesForTools(t *testing.T) {
 	cases := []struct {
 		name  string

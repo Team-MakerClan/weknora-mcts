@@ -114,3 +114,174 @@ extract:
 tenant:
   # Enable cross-tenant access (can be enabled for intranet environments)
   enable_cross_tenant_access: false
+
+# MCP endpoint surface. Search rerank is off by default: enabling it changes
+# both the order and the number of passages returned to external clients.
+mcp:
+  search_rerank_enabled: false
+  # Restrict the rollout to specific endpoint ids; empty means all endpoints.
+  search_rerank_endpoints: []
+  search_rerank_cache_ttl: 10m
+  search_rerank_negative_ttl: 60s
+
+# Wiki-first retrieval (design doc section 6). Enabled by the default assist
+# preset; while disabled the agent decorator is not mounted, grep_chunks gets
+# no wiki suggestions and the merged MCP `search` behaves like search_knowledge.
+wiki_first:
+  enabled: true
+  agent_enabled: true
+  mcp_enabled: true
+  mcp_merged_tool: true
+  probe_policy: once_per_turn    # once_per_turn | always
+  mode: probe_first              # probe_first (race is accepted, runs probe_first)
+  max_kbs: 8
+  probe_limit: 10
+  max_pages: 2
+  max_inferred_hops: 5
+  min_strong_hits: 1
+  coverage_threshold: 0.6
+  include_weak_pages: true
+  wiki_budget_ratio: 0.5
+  probe_timeout_ms: 600
+  read_timeout_ms: 800
+  decider_verify: false          # reserved; the decider is not wired here
+  grep_wiki_suggestions: true
+
+# MCTS knowledge-inference layer: edge-hypothesis search, coarse gate and LLM
+# judge. With decider.enabled=false the gate is inert: every candidate is
+# band=bypass and behaviour matches a build without the gate.
+mcts:
+  # One-bundle preset: off | shadow | assist | full. Empty defaults to assist.
+  # Use off to disable the layer and turn off any explicit per-item switches.
+  # Precedence: the preset expands first, then an explicit single item
+  # overrides it, then env overrides, then startup validation. Pointer switches
+  # (gate.enabled / neo4j_mirror_enabled / periodic_enabled / trigger_on_ingest /
+  # expand_enabled) override when present; plain bools (enabled, shadow_mode,
+  # wiki_first.enabled, decider.enabled) need an explicit true to override,
+  # because a false value equals the zero value. preset=off plus any switch
+  # that resolves to on is a startup error naming the conflict.
+  # The resolved vector is printed at startup ("[mcts] preset=... gate=...")
+  # and exposed as data.effective of GET /api/v1/system/decider.
+  preset: "assist"
+  enabled: true
+  max_depth: 3                  # search depth cap
+  branching: 6                  # top-K candidates per endpoint
+  max_anchors: 50
+  max_candidates: 500           # candidate generation cap per run
+  budget_seconds: 20            # wall-clock cap per run
+  accept_threshold: 0.85        # judge score only
+  review_threshold: 0.65
+  weak_threshold: 0.45
+  max_inferred_edges_per_page: 15
+  max_inferred_ratio: 0.2
+  write_content_block: true     # Q3: false = metadata only
+  expand_enabled: false         # INFER_EXPAND retrieval-stage plugin (requires enabled)
+  neo4j_mirror_enabled: false   # mirror applied inferred edges into Neo4j (requires enabled)
+  # Read-side mirror switch; defaults to the current behaviour.
+  # mirror_expand_hops: 1       # 1 = single hop (today); 2-3 expand inside the mirror layer only
+  trigger_on_ingest: false      # enqueue mcts:infer after wiki ingest finalizes
+  periodic_enabled: false       # cron-driven re-inference sweep
+  periodic_cron: "0 0 3 * * *"  # six fields with seconds; daily at 03:00
+  gate:
+    enabled: true
+    drop_below: 0.30            # gateScore < 0.30 → dropped
+    keep_above: 0.55            # >= 0.55 → always judged; between = borderline
+    zh_mode: translate          # translate | skip | force
+    zh_cjk_ratio: 0.20          # CJK share above which zh_mode applies
+    translate_model: ""         # empty = workspace default chat model (Q8)
+    translate_cache_ttl: 168h
+    translate_timeout: 10s      # translation failure/timeout → bypass
+    translate_cache_version: v1 # v1 = legacy key + L1 only (unchanged); v2 = tenant key + L2
+    translate_cache_kb_scope: false # v2 only: add kb_id to the key (default tenant-scoped)
+    translate_cache_l2_ttl: 168h    # v2 only: L2 row lifetime
+    direct_pass_enabled: true   # Q9: record only, judge phase enforces
+    direct_pass_above: 0.90
+    direct_pass_sample_ratio: 0.10
+    question_type: score        # score | noul
+    accept_without_judge: false # keep only means "worth a judge call"
+    max_calls_per_run: 200
+    # 影子模式（标定闸门准确率）：闸门照常打分分带，但不做任何裁剪——drop 段候选不再丢弃，
+    # 全部交 LLM 终审，direct_pass 关闭，保证每条候选都有 verdict 可比。分带与终审配对写
+    # 结构化日志（shadow_sample），并按 band 计数暴露在 /api/v1/system/decider 的
+    # data.judge.shadow。默认关闭，关闭时行为与现在完全一致。
+    # 成本：全部候选都进 LLM（drop 段通常是多数），且不套用 judge 的 run 配额
+    # （max_edges / max_calls_per_run / bypass_max_edges，代理值无法用于标定），
+    # 调用量显著上升，建议只在有限标定期内打开。
+    # 熔断：影子期不参与（直通抽检样本不存在，且 bypass 会把闸门强制的 bypass 混进标定样本），
+    # 审计窗口保持冻结。
+    shadow_mode: false
+    # 审计漏判熔断：抽检再审持续不合格时，闸门整体 bypass、direct_pass 强制关闭，
+    # 中文/英文候选一律交 LLM 判定。默认关闭，关闭时行为与未启用完全一致。
+    audit_breaker_enabled: false
+    audit_breaker_window_samples: 200   # 统计窗口样本上限
+    audit_breaker_window: 336h          # 14 天；低频知识库按小时攒不够样本，短窗口会先把样本清空
+    audit_breaker_recent_window: 0      # 可选：窗口内最近一段单独算一份（如 48h），避免长窗口稀释，默认关闭
+    audit_breaker_min_samples: 50       # 评估前窗口内至少需要的审计样本数，不得超过 window_samples
+    audit_breaker_reject_ratio: 0.20    # 直通被否率阈值（audit_rejected/audited）
+    audit_breaker_disagree_ratio: 0.35  # 漏判率阈值（audit_disagree/audited）
+    audit_breaker_cooldown: 10m         # 打开后冷却，之后进入半开探测
+    audit_breaker_half_open_probes: 1   # 半开连续一致的审计样本数，达到即恢复
+  judge:
+    enabled: true
+    model: ""                   # empty = tenant default chat model
+    max_edges: 24
+    bypass_max_edges: 64        # truncation when the gate is off/degraded
+    batch_size: 8
+    concurrency: 2
+    timeout: 30s
+    explain: false
+    sample_seed: 0              # direct-pass sampling seed; same input → same sample
+    audit_gap_threshold: 0.30   # gate - audit score gap = inconsistent (明显偏低)
+    audit_reject_below: 0.30    # audit score below this = direct pass rejected (否决)
+    # Failed judge/audit calls are kept as audit_status=pending and retried with
+    # this backoff. audit_retry_max=0 (default) disables retries so call volume
+    # is unchanged; after the cap the edge stays needs_audit=true and unapplied.
+    audit_retry_max: 0
+    audit_retry_backoff: 30m
+    max_calls_per_run: 3        # Q8: judge API calls per run (batch=8)
+  sources:                      # candidate sources, all on by default
+    lint_missing_ref: true
+    lint_orphan: true
+    graph_neighbor: true
+    chunk_cooccur: true
+    same_document: true
+    semantic_title: true
+    taxonomy: true
+
+# OpenDecider-nano sidecar (coarse gate). Enabled by the default assist preset.
+# New app images bundle the executable; the first start downloads about 0.8 GB
+# of weights through https://hf-mirror.com into the persistent decider-models volume.
+# The main process waits for /health and a real /v1/systemone inference warmup.
+# required=false means every failure only degrades to bypass and never blocks
+# the HTTP server.
+decider:
+  enabled: true
+  mode: sidecar                 # sidecar | inproc
+  required: false
+  base_url: "http://127.0.0.1:8000"
+  model: "opendecider-nano"
+  engine_version: ""            # v2 translation key only; bump on model/engine change
+  health_path: /health
+  score_path: /v1/systemone
+  batch_path: /v1/systemone/batch
+  manage_process: true
+  process_bin: "opendecider"
+  process_args: ["serve", "--model", "manjunathshiva/opendecider-nano"]
+  # Allow the initial model download; later starts reuse /data/models/opendecider/hub.
+  boot_timeout: 30m
+  boot_blocking: false
+  probe_timeout: 2s
+  probe_retries: 3
+  warmup: true
+  warmup_samples: 3
+  max_concurrency: 2
+  batch_size: 32                # states/batch; GPU 32–64, CPU 4–8
+  max_batch_states: 256
+  batch_wait_ms: 10
+  request_timeout_ms: 3000
+  queue_capacity: 512
+  max_state_tokens: 1500
+  max_seq_tokens: 2048
+  max_options: 4
+  shutdown_timeout_ms: 5000
+  restart_backoff: ["1s", "2s", "5s", "10s", "30s"]

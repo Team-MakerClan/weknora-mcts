@@ -396,3 +396,18 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		wikiSearch.POST("", wikiHandler.SearchPagesAcross)
 	}
 }
+
+// RegisterWikiInferenceRoutes registers the MCTS inference run / revert APIs.
+// Every route is a no-op unless mcts.enabled is true; the flag is enforced by
+// the service so the route surface stays stable for clients.
+func RegisterWikiInferenceRoutes(
+	r *gin.RouterGroup, inferenceHandler *handler.WikiInferenceHandler, g *rbacGuards,
+) {
+	wiki := g.apiKeyGroup(r.Group("/knowledgebase/:kb_id/wiki"), apiKeyIngest(apiKeyFullAccess()))
+	{
+		wiki.POST("/infer", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), inferenceHandler.Run)
+		wiki.POST("/infer/revert", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), inferenceHandler.Revert)
+		wiki.GET("/infer/runs", g.Viewer(), g.KBAccessRead("kb_id"), inferenceHandler.ListRuns)
+		wiki.GET("/infer/runs/:run_id", g.Viewer(), g.KBAccessRead("kb_id"), inferenceHandler.GetRun)
+	}
+}

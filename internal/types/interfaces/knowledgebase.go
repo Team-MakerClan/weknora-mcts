@@ -225,6 +225,11 @@ type KnowledgeBaseRepository interface {
 	//   - Possible errors such as record not existing, database errors, etc.
 	DeleteKnowledgeBase(ctx context.Context, id string) error
 
+	// DeleteKnowledgeBaseWithOutbox soft-deletes the KB and inserts one outbox
+	// row in the same transaction, so the audit trail cannot be lost if the
+	// process dies between the two writes. A nil row keeps the old behaviour.
+	DeleteKnowledgeBaseWithOutbox(ctx context.Context, id string, row *types.MCTSInferenceOutbox) error
+
 	// CountByVectorStoreID counts active KBs bound to the given vector store
 	// within a tenant scope. Accepts a *gorm.DB handle so callers can share a
 	// transaction (e.g., the VectorStore delete guard's row-lock context) or

@@ -388,6 +388,7 @@ const (
 	QUERY_UNDERSTAND       EventType = "query_understand"
 	CHUNK_SEARCH           EventType = "chunk_search"
 	CHUNK_SEARCH_PARALLEL  EventType = "chunk_search_parallel"
+	INFER_EXPAND           EventType = "infer_expand"
 	ENTITY_SEARCH          EventType = "entity_search"
 	CHUNK_RERANK           EventType = "chunk_rerank"
 	WEB_FETCH              EventType = "web_fetch"
@@ -454,6 +455,7 @@ var Pipeline = map[string][]EventType{
 		LOAD_HISTORY,
 		QUERY_UNDERSTAND,
 		CHUNK_SEARCH_PARALLEL,
+		INFER_EXPAND,
 		CHUNK_RERANK,
 		CHUNK_MERGE,
 		FILTER_TOP_K,

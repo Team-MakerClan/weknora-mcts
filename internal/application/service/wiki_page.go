@@ -52,6 +52,7 @@ type wikiPageService struct {
 	kbShareService  interfaces.KBShareService
 	taskPendingRepo interfaces.TaskPendingOpsRepository
 	redisClient     *redis.Client
+	mirror          interfaces.InferredGraphMirror
 }
 
 const maxWikiSearchKnowledgeBases = 32
@@ -65,6 +66,23 @@ func NewWikiPageService(
 	redisClient *redis.Client,
 	kbShareService interfaces.KBShareService,
 ) interfaces.WikiPageService {
+	return NewWikiPageServiceWithInferredGraph(
+		repo, chunkRepo, kbService, taskPendingRepo, redisClient, kbShareService, nil,
+	)
+}
+
+// NewWikiPageServiceWithInferredGraph additionally cleans the Neo4j mirror of
+// a page when the page is deleted or archived. A nil mirror keeps the plain
+// service behaviour.
+func NewWikiPageServiceWithInferredGraph(
+	repo interfaces.WikiPageRepository,
+	chunkRepo interfaces.ChunkRepository,
+	kbService interfaces.KnowledgeBaseService,
+	taskPendingRepo interfaces.TaskPendingOpsRepository,
+	redisClient *redis.Client,
+	kbShareService interfaces.KBShareService,
+	mirror interfaces.InferredGraphMirror,
+) interfaces.WikiPageService {
 	return &wikiPageService{
 		repo:            repo,
 		chunkRepo:       chunkRepo,
@@ -72,6 +90,7 @@ func NewWikiPageService(
 		kbShareService:  kbShareService,
 		taskPendingRepo: taskPendingRepo,
 		redisClient:     redisClient,
+		mirror:          mirror,
 	}
 }
 
@@ -294,6 +313,11 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 	linkCtx := types.WithWikiPageWriteSnapshot(ctx, nil)
 	s.syncInLinks(linkCtx, existing.TenantID, existing.KnowledgeBaseID, existing.Slug, oldOutLinks, existing.OutLinks)
 
+	if prev.Status != types.WikiPageStatusArchived &&
+		existing.Status == types.WikiPageStatusArchived {
+		s.cleanupInferredMirrorForPage(ctx, existing.KnowledgeBaseID, existing.Slug)
+	}
+
 	return existing, nil
 }
 
@@ -301,7 +325,25 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 func (s *wikiPageService) UpdatePageMeta(ctx context.Context, page *types.WikiPage) error {
 	normalizeWikiHierarchy(page)
 	page.UpdatedAt = time.Now()
-	return s.repo.UpdateMeta(ctx, page)
+	if err := s.repo.UpdateMeta(ctx, page); err != nil {
+		return err
+	}
+	if page.Status == types.WikiPageStatusArchived {
+		s.cleanupInferredMirrorForPage(ctx, page.KnowledgeBaseID, page.Slug)
+	}
+	return nil
+}
+
+// cleanupInferredMirrorForPage removes the graph mirror of a page that left
+// every read path. Best-effort: the page write already succeeded and the graph
+// is a derived index.
+func (s *wikiPageService) cleanupInferredMirrorForPage(ctx context.Context, kbID, slug string) {
+	if s.mirror == nil || slug == "" {
+		return
+	}
+	if err := s.mirror.DeleteInferredEdgesForPage(ctx, kbID, slug); err != nil {
+		logger.Warnf(ctx, "wiki page %s/%s: clean inferred graph mirror: %v", kbID, slug, err)
+	}
 }
 
 // UpdateAutoLinkedContent persists content produced by machine-only link
@@ -510,6 +552,7 @@ func (s *wikiPageService) DeletePage(ctx context.Context, kbID string, slug stri
 	if err := s.repo.Delete(ctx, kbID, slug); err != nil {
 		return err
 	}
+	s.cleanupInferredMirrorForPage(ctx, kbID, slug)
 
 	// Drop the snapshot history too: the page is gone from every read path,
 	// so its revisions are unreachable rows holding full content bodies.

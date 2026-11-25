@@ -107,10 +107,15 @@ FROM debian:12.12-slim
 WORKDIR /app
 
 ARG APK_MIRROR_ARG
+ARG PIP_INDEX_ARG=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG OPENDECIDER_VERSION_ARG=0.9.0
 
 # Pairing derives the gateway URL from the user's page origin by default.
 ENV BROWSERSKILL_BINARY=/opt/weknora/browserskill/bsk \
-    BROWSERSKILL_EXTENSION_PATH=/opt/weknora/browserskill/browser-skill-weknora-0.4.1.zip
+    BROWSERSKILL_EXTENSION_PATH=/opt/weknora/browserskill/browser-skill-weknora-0.4.1.zip \
+    HF_ENDPOINT=https://hf-mirror.com \
+    HF_HOME=/data/models/opendecider \
+    HF_HUB_CACHE=/data/models/opendecider/hub
 COPY --from=browserskill /opt/weknora/browserskill /opt/weknora/browserskill
 
 # Create a non-root user first
@@ -133,7 +138,8 @@ RUN if [ -n "$APK_MIRROR_ARG" ]; then \
         nodejs npm \
         gosu \
         ffmpeg qpdf && \
-    python3 -m pip install --break-system-packages --upgrade pip setuptools wheel && \
+    python3 -m pip install --break-system-packages --index-url "$PIP_INDEX_ARG" --upgrade pip setuptools wheel && \
+    python3 -m pip install --break-system-packages --index-url "$PIP_INDEX_ARG" "opendecider[serve]==${OPENDECIDER_VERSION_ARG}" && \
     mkdir -p /home/appuser/.local/bin && \
     curl -LsSf https://astral.sh/uv/install.sh | CARGO_HOME=/home/appuser/.cargo UV_INSTALL_DIR=/home/appuser/.local/bin sh && \
     chown -R appuser:appuser /home/appuser && \
@@ -143,8 +149,8 @@ RUN if [ -n "$APK_MIRROR_ARG" ]; then \
     rm -rf /var/lib/apt/lists/*
 
 # Create data directories and set permissions
-RUN mkdir -p /data/files && \
-    chown -R appuser:appuser /app /data/files
+RUN mkdir -p /data/files /data/models/opendecider/hub && \
+    chown -R appuser:appuser /app /data/files /data/models/opendecider
 
 # Copy migrate tool from builder stage
 COPY --from=builder /go/bin/migrate /usr/local/bin/

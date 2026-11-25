@@ -198,6 +198,23 @@ func (r *knowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, id st
 	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.KnowledgeBase{}).Error
 }
 
+// DeleteKnowledgeBaseWithOutbox performs the soft delete and the outbox insert
+// atomically. The outbox row is typically a terminal skipped(soft_deleted) row,
+// so it is written even when the consumer is disabled.
+func (r *knowledgeBaseRepository) DeleteKnowledgeBaseWithOutbox(
+	ctx context.Context, id string, row *types.MCTSInferenceOutbox,
+) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", id).Delete(&types.KnowledgeBase{}).Error; err != nil {
+			return err
+		}
+		if row == nil {
+			return nil
+		}
+		return tx.Create(row).Error
+	})
+}
+
 // CountByVectorStoreID counts active knowledge bases that are bound to the
 // given vector store within a tenant scope.
 //

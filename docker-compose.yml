@@ -41,6 +41,8 @@ services:
       args:
         - APK_MIRROR_ARG=${APK_MIRROR_ARG:-}
         - WITH_ANYDOC=${WITH_ANYDOC:-1}
+        - PIP_INDEX_ARG=${PIP_INDEX_ARG:-https://pypi.tuna.tsinghua.edu.cn/simple}
+        - OPENDECIDER_VERSION_ARG=${OPENDECIDER_VERSION_ARG:-0.9.0}
         # Build metadata shown on the system-info page. start_all.sh injects
         # these from git and the VERSION file; with a plain `docker compose
         # build` leave them unset (version falls back to the VERSION file,
@@ -53,6 +55,7 @@ services:
       - "${APP_PORT:-8080}:8080"
     volumes:
       - data-files:/data/files
+      - decider-models:/data/models/opendecider
       - docreader-tmp:/tmp/docreader:ro
       - ./config/config.yaml:/app/config/config.yaml
       # Docker 沙箱默认关闭（见 WEKNORA_SANDBOX_DOCKER_ENABLED）。需要本机 daemon 时
@@ -1101,6 +1104,7 @@ networks:
 volumes:
   postgres-data:
   data-files:
+  decider-models:
   docreader-tmp:
   minio_data:
   neo4j-data:

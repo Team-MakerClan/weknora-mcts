@@ -987,9 +987,25 @@ func (s *knowledgeBaseService) DeleteKnowledgeBase(ctx context.Context, id strin
 		vectorStoreIDSnapshot = kb.VectorStoreID
 	}
 
-	// Step 1: Delete the knowledge base record first (mark as deleted)
+	// Step 1: Delete the knowledge base record first (mark as deleted). The
+	// outbox row is terminal skipped(soft_deleted): it records that an inference
+	// trigger will never run for this KB instead of letting it vanish silently.
+	// Written in the same transaction and independent of mcts.enabled.
 	logger.Infof(ctx, "Deleting knowledge base from database")
-	err = s.repo.DeleteKnowledgeBase(ctx, id)
+	now := time.Now()
+	deletedRow := &types.MCTSInferenceOutbox{
+		TenantID:        tenantID,
+		KnowledgeBaseID: id,
+		Reason:          types.InferenceReasonSoftDeleted,
+		Status:          types.InferenceOutboxSkipped,
+		SkipReason:      types.InferenceSkipSoftDeleted,
+		DedupeKey:       types.OutboxDedupeKey(id, types.InferenceReasonSoftDeleted, now, 10*time.Minute),
+		RequestedAt:     now,
+		CompletedAt:     &now,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	err = s.repo.DeleteKnowledgeBaseWithOutbox(ctx, id, deletedRow)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,

@@ -29,6 +29,7 @@ const (
 	MatchTypeWebSearch    // 网络搜索匹配类型
 	MatchTypeDirectLoad   // Deprecated: reserved to preserve serialized enum values
 	MatchTypeDataAnalysis // 数据分析匹配类型
+	MatchTypeInferExpand  // MCTS 推断关联 1 跳扩展
 )
 
 // IndexInfo contains information about indexed content

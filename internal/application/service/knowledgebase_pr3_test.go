@@ -133,6 +133,11 @@ func (r *fakeKBRepo) UpdateKnowledgeBase(_ context.Context, _ *types.KnowledgeBa
 	return nil
 }
 func (r *fakeKBRepo) DeleteKnowledgeBase(_ context.Context, _ string) error { return nil }
+func (r *fakeKBRepo) DeleteKnowledgeBaseWithOutbox(
+	_ context.Context, _ string, _ *types.MCTSInferenceOutbox,
+) error {
+	return nil
+}
 func (r *fakeKBRepo) TogglePinKnowledgeBase(_ context.Context, _ string, _ uint64) (*types.KnowledgeBase, error) {
 	return nil, nil
 }

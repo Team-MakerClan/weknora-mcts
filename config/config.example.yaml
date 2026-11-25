@@ -1,0 +1,311 @@
+# WeKnora 配置模板（本次 MCTS / wiki-first / rerank 改造相关）
+#
+# 用法：
+#   1. cp config/config.example.yaml config/config.yaml
+#   2. 按需修改；数据库、Redis、对象存储、模型凭证等运行期参数走 .env（见 .env.example），
+#      本文件不重复列。
+#   3. 基础段（server / conversation / knowledge_base / extract / tenant）与线上样例保持一致，
+#      可直接使用；新增能力集中在 mcp / wiki_first / mcts / decider 四段。
+#
+# 说明：
+#   - 默认值以 internal/config 为准；MSTC 当前默认使用 assist 预设。
+#   - assist 开启 MCTS、decider gate 和 Wiki 优先；自动入库、周期巡检、INFER_EXPAND、Neo4j 镜像仍默认关闭。
+#   - 设置 mcts.preset: "off" 并关闭显式开启的单项开关可回到基础链路；decider 程序随新镜像内置，权重首次启动自动下载并持久化。
+
+# Server configuration
+server:
+  port: 8080
+  host: "0.0.0.0"
+
+# Conversation service configuration
+# Prompt 内容从 prompt_templates/ 的 YAML 加载，这里只引用模板 ID。
+conversation:
+  max_rounds: 5
+  keyword_threshold: 0.3
+  embedding_top_k: 30
+  vector_threshold: 0.2
+  rerank_threshold: 0.3
+  rerank_top_k: 30
+  fallback_strategy: "model"
+  fallback_response: "Sorry, I am unable to answer this question."
+  fallback_prompt_id: "default_fallback_prompt"
+  enable_rewrite: true
+  enable_query_expansion: true
+  enable_rerank: true
+  rewrite_prompt_id: "default_rewrite"
+  generate_summary_prompt_id: "default_summary"
+  generate_kb_description_prompt_id: "default_kb_description"
+  generate_session_title_prompt_id: "default_session_title"
+  summary:
+    max_input_chars: 8192
+    repeat_penalty: 1.0
+    temperature: 0.3
+    max_completion_tokens: 1024
+    no_match_prefix: |-
+      <think>
+      </think>
+      NO_MATCH
+    prompt_id: "default_kb"
+    context_template_id: "default_context"
+  extract_entities_prompt_id: "default_extract_entities"
+  extract_relationships_prompt_id: "default_extract_relationships"
+  generate_questions_prompt_id: "default_generate_questions"
+
+# Knowledge base configuration
+knowledge_base:
+  chunk_size: 512
+  chunk_overlap: 50
+  split_markers: ["\n\n", "\n", "。"]
+  document_process_timeout: 2h
+  image_processing:
+    enable_multimodal: true
+
+# Graph / entity extraction prompts（基础段，与线上样例一致）
+extract:
+  extract_graph:
+    description: |
+      Based on the given text, complete the information extraction task following these steps, ensuring clear logic and complete, accurate information:
+
+      ## Step 1: Entity Extraction and Attribute Enrichment
+      1. **Extract core entities**: Read through the text and extract all core entities relevant to the task in logical order (such as narrative order or entity association closeness).
+      2. **Enrich entity attributes**: For each extracted entity, comprehensively supplement its detailed attributes explicitly mentioned in the text, ensuring no key attributes are omitted.
+
+      ## Step 2: Relationship Extraction and Verification
+      1. **Identify relationship types**: Select corresponding types only from the specified relationship list. Allowed relationship types are: %s.
+      2. **Extract valid relationships**: Based on the extracted entities and attributes, identify relationships that genuinely exist in the text, ensuring relationships are factually accurate with no false associations.
+      3. **Clarify relationship subjects**: For each extracted relationship, clearly annotate the two associated entities to avoid subject confusion.
+      4. **Supplement related attributes**: If the text contains supplementary information directly related to a relationship, include it as a related attribute of the relationship.
+    tags:
+      - "Author"
+      - "Alias"
+    examples:
+      - text: |
+          "Romeo and Juliet" is a tragedy written by William Shakespeare early in his career about the romance between two Italian youths from feuding families.
+          It was among Shakespeare's most popular plays during his lifetime. The play is also known by its alternative title "The Most Excellent and Lamentable Tragedy of Romeo and Juliet".
+          The story follows Romeo of the Montague family and Juliet of the Capulet family, whose forbidden love ends in tragedy.
+        node:
+          - name: "Romeo and Juliet"
+            attributes:
+              - "A tragedy by William Shakespeare"
+              - "Also known as 'The Most Excellent and Lamentable Tragedy of Romeo and Juliet'"
+              - "Among Shakespeare's most popular plays"
+          - name: "The Most Excellent and Lamentable Tragedy of Romeo and Juliet"
+            attributes:
+              - "Alternative title for Romeo and Juliet"
+          - name: "William Shakespeare"
+            attributes:
+              - "Playwright"
+              - "Author of Romeo and Juliet, written early in his career"
+        relation:
+          - node1: "Romeo and Juliet"
+            node2: "William Shakespeare"
+            type: "Author"
+          - node1: "Romeo and Juliet"
+            node2: "The Most Excellent and Lamentable Tragedy of Romeo and Juliet"
+            type: "Alias"
+  extract_entity:
+    description: |
+      Based on the user's question, process the key information extraction task following these steps:
+      1. Analyze logical connections: First, fully analyze the text content, identify its core logical relationships, and briefly annotate the core logic type;
+      2. Extract key entities: Based on the identified logical relationships, precisely extract key information from the text and classify it into clear entities, ensuring no core information is omitted and no redundant content is added;
+      3. Prioritize entities: Sort by the closeness of each entity's association with the core topic of the text, presenting the most important entities for understanding the main idea first.
+    examples:
+      - text: "'Romeo and Juliet' is a tragedy written by William Shakespeare early in his career, and is one of the most frequently performed plays in world literature."
+        node:
+          - name: "Romeo and Juliet"
+          - name: "William Shakespeare"
+          - name: "world literature"
+  fabri_text:
+    with_tag: |
+      Please randomly generate a text related to %s, with a word count between [50-200], and try to include some professional terms or typical elements related to these tags to make the text more targeted and relevant.
+    with_no_tag: |
+      Please randomly generate a text with freely chosen content, with a word count between [50-200].
+
+tenant:
+  enable_cross_tenant_access: false
+
+# =====================================================================
+# MCP endpoint surface
+# =====================================================================
+mcp:
+  # 默认关闭。打开后 MCP search_knowledge 对返回的 passages 做重排，
+  # 会同时改变顺序和数量，外部客户端可感知。
+  search_rerank_enabled: false
+  # 灰度：只对这些 endpoint id 生效；空列表 = 打开开关后全量生效。
+  search_rerank_endpoints: []
+  # rerank 模型解析结果缓存（进程内，容量上限 64，过期优先淘汰，非 LRU）。
+  search_rerank_cache_ttl: 10m
+  # 模型解析/初始化失败时的负缓存，避免每次请求都打 DB/模型服务。
+  search_rerank_negative_ttl: 60s
+
+# =====================================================================
+# Wiki-first retrieval（方案第 6 章）
+# =====================================================================
+wiki_first:
+  # 默认随 assist 预设开启；关闭后不挂载装饰器、不启用 MCP wiki 车道、不附加 wiki 建议。
+  enabled: true
+  agent_enabled: true             # enabled 后是否挂到 Agent 的 search_knowledge
+  mcp_enabled: true               # enabled 后 MCP 是否先探 wiki 车道
+  mcp_merged_tool: true           # 是否注册合并入口 search（关闭后仅保留 search_knowledge / wiki_search）
+  probe_policy: once_per_turn     # once_per_turn | always
+  mode: probe_first               # probe_first；race 目前按 probe_first 执行
+  max_kbs: 8
+  probe_limit: 10
+  max_pages: 2
+  max_inferred_hops: 5            # 检索时沿推断边最大跳数
+  min_strong_hits: 1              # 命中多少强证据才认为 wiki 有结果
+  coverage_threshold: 0.6
+  include_weak_pages: true        # 回退到 chunk 检索时是否附带弱相关 wiki 页面
+  wiki_budget_ratio: 0.5
+  probe_timeout_ms: 600
+  read_timeout_ms: 800
+  decider_verify: false           # 预留；wiki 车道当前不接 decider
+  grep_wiki_suggestions: true     # grep_chunks 结果追加相关 wiki 页面
+
+# =====================================================================
+# MCTS knowledge-inference layer（方案第 3/4/5/8/9 章）
+# =====================================================================
+mcts:
+  # 档位预设，一次展开 enabled / gate / shadow_mode / wiki_first / mirror /
+  # schedule(periodic_enabled) 等开关：off | shadow | assist | full。
+  # 不设（或空串）默认使用 assist；需要全部关闭时使用 off，并关闭显式单项开关。
+  #
+  # 优先级：preset 先展开 → 显式单项覆盖 preset → 环境变量覆盖 → 启动校验。
+  #   - 指针型开关（gate.enabled / neo4j_mirror_enabled / periodic_enabled /
+  #     trigger_on_ingest / expand_enabled）只要写出来就覆盖 preset；
+  #   - 普通 bool（enabled / gate.shadow_mode / wiki_first.enabled /
+  #     decider.enabled）只有显式 true 才算覆盖，false 等同于零值；
+  #   - preset=off 与任一开启项并存会在启动校验直接报错并列出冲突键。
+  # 启动时会打印一行生效清单（[mcts] preset=... gate=on/off ...），
+  # GET /api/v1/system/decider 的 data.effective 也能看到同一份结果。
+  preset: "assist"
+  # 总开关，默认随 assist 开启；打开后仍需 decider.enabled=true 才有闸门收益。
+  enabled: true
+  max_depth: 3                    # 搜索深度上限
+  branching: 6                    # 每个扩展点的 top-K 候选
+  max_anchors: 50
+  max_candidates: 500             # 单次 run 候选生成上限
+  budget_seconds: 20              # 单次 run 墙钟上限
+  accept_threshold: 0.85          # 价值分档：仅对 judge 分数生效，gate 分数不分档
+  review_threshold: 0.65
+  weak_threshold: 0.45
+  max_inferred_edges_per_page: 15
+  max_inferred_ratio: 0.2         # 推断边占全部出边的比例上限
+  write_content_block: true       # Q3：false = 推断边只存元数据，不写正文块
+  expand_enabled: false           # 检索侧 INFER_EXPAND，默认关闭
+  neo4j_mirror_enabled: false     # 把已应用的推断边镜像到 Neo4j（方案 A：KB 级独立命名空间），默认关闭
+  # 检索侧镜像层开关（默认值 = 现状，不改变任何查询）。mirror_expand_hops 控制
+  # 镜像层内扩展跳数（1 | 2 | 3，默认 1），只在镜像节点与 inferred 边上扩展，
+  # 不会越过抽取层；显式 0 或 >3 会在启动校验报错。
+  mirror_expand_hops: 1
+  # 推断 outbox 随 enabled 启停：归档/迁移/删除意图落 mcts_inference_outbox，
+  # 管理接口 GET /api/v1/system/mcts/outbox、/outbox/stats、POST /outbox/:id/replay。
+  trigger_on_ingest: false        # wiki 入库 finalize 后自动跑一次 KB 级推断
+  periodic_enabled: false         # cron 周期重推断
+  periodic_cron: "0 0 3 * * *"    # 六字段（含秒），默认每天 03:00
+
+  # 粗筛闸门：只有 decider.enabled=true 时才真正参与。
+  gate:
+    enabled: true
+    drop_below: 0.30              # gateScore < 0.30 → 直接丢弃
+    keep_above: 0.55              # >= 0.55 → 必进 LLM 终审；介于两者 = borderline
+    zh_mode: translate            # translate | skip | force
+    zh_cjk_ratio: 0.20            # CJK 占比超过该值才走中文处理
+    translate_model: ""            # 空 = 工作区默认对话模型
+    translate_cache_ttl: 168h     # 翻译缓存为进程内 TTL，不是 Redis
+    # v1（默认）：旧键 + 进程内 L1，行为与改造前一致。
+    # v2：L1 → L2（decider_cache_entries 表）→ 模型；键含 decider.engine_version。
+    translate_cache_version: v1
+    translate_cache_kb_scope: false  # v2 键是否加 KB 维度；false 只按租户隔离
+    translate_cache_l2_ttl: 168h     # v2 L2 行 TTL；过期行目前无调度清理
+    translate_timeout: 10s        # 翻译失败/超时 → bypass，不阻塞
+    direct_pass_enabled: true     # Q9：高置信直通，仅记录，由判定层兜底
+    direct_pass_above: 0.90
+    direct_pass_sample_ratio: 0.10 # 直通抽检比例；种子来自 judge.sample_seed
+    question_type: score          # score | noul
+    accept_without_judge: false   # keep 仅表示"值得判一次"，不等于接受
+    max_calls_per_run: 200        # 闸门批量打分调用预算（run 级）
+    # 影子模式（标定闸门准确率）：只打分分带、不裁剪——drop 段候选也全部交 LLM 终审，
+    # direct_pass 关闭；分带与终审配对写 shadow_sample 日志，并在 /system/decider 的
+    # data.judge.shadow 按 band 计数。默认关闭，关闭时行为不变。
+    # 成本：全部候选进 LLM，且不套用 run 配额（max_edges/max_calls_per_run/bypass_max_edges），
+    # 调用量显著上升，建议限时标定。熔断：影子期不参与，审计窗口保持冻结。
+    shadow_mode: false
+    # 漏判熔断：抽检持续不合格时整体 bypass；默认关闭，关闭时与未启用一致。
+    audit_breaker_enabled: false
+    audit_breaker_window_samples: 200
+    audit_breaker_window: 336h
+    audit_breaker_recent_window: 0
+    audit_breaker_min_samples: 50
+    audit_breaker_reject_ratio: 0.20
+    audit_breaker_disagree_ratio: 0.35
+    audit_breaker_cooldown: 10m
+    audit_breaker_half_open_probes: 1
+
+  # LLM 终审
+  judge:
+    enabled: true
+    model: ""                     # 空 = 租户默认对话模型
+    max_edges: 24
+    bypass_max_edges: 64          # 闸门关闭/降级时的截断上限
+    batch_size: 8
+    concurrency: 2
+    timeout: 30s
+    explain: false
+    sample_seed: 0                # 直通抽样种子；同输入同结果
+    audit_gap_threshold: 0.30
+    audit_reject_below: 0.30
+    # 终审/抽检调用失败不直接丢弃：先落 audit_status=pending，按下面两项退避重审。
+    # audit_retry_max=0（默认）不重试，保持现有调用量不变；超过上限仍失败则
+    # needs_audit=true 且不 applied，留给人工或后续轮次。
+    audit_retry_max: 0
+    audit_retry_backoff: 30m
+    max_calls_per_run: 3          # run 级判定调用预算（batch=8）
+
+  # 7 类候选源；缺省全部开启
+  sources:
+    lint_missing_ref: true
+    lint_orphan: true
+    graph_neighbor: true
+    chunk_cooccur: true
+    same_document: true
+    semantic_title: true
+    taxonomy: true
+
+# =====================================================================
+# OpenDecider-nano sidecar（粗筛闸门）
+# =====================================================================
+decider:
+  # 默认随 assist 开启；程序随新构建的应用镜像安装，首次启动通过 hf-mirror.com
+  # 下载权重到 /data/models/opendecider/hub，并由 Compose 的 decider-models 卷持久化。
+  # 关闭或启动失败时所有候选 band=bypass；required=false 时不会阻塞 HTTP 服务。
+  enabled: true
+  mode: sidecar                   # sidecar | inproc
+  required: false                 # false：启动/打分失败只降级，不阻塞 HTTP 服务
+  base_url: "http://127.0.0.1:8000"
+  model: "opendecider-nano"
+  engine_version: ""              # 翻译缓存 v2 键的一部分；空归一为 unknown
+  health_path: /health
+  score_path: /v1/systemone
+  batch_path: /v1/systemone/batch
+  manage_process: true            # 由主进程拉起/回收 sidecar
+  process_bin: "opendecider"
+  process_args: ["serve", "--model", "manjunathshiva/opendecider-nano"]
+  # 首次下载约 0.8 GB 权重时预留等待时间；后续启动复用持久化缓存。
+  boot_timeout: 30m
+  boot_blocking: false
+  probe_timeout: 2s
+  probe_retries: 3
+  warmup: true
+  warmup_samples: 3
+  max_concurrency: 2
+  batch_size: 32                  # GPU 32–64，CPU 4–8
+  max_batch_states: 256
+  batch_wait_ms: 10
+  request_timeout_ms: 3000
+  queue_capacity: 512
+  max_state_tokens: 1500
+  max_seq_tokens: 2048
+  max_options: 4
+  shutdown_timeout_ms: 5000
+  restart_backoff: ["1s", "2s", "5s", "10s", "30s"]

@@ -33,6 +33,10 @@ type GraphRelation struct {
 	ID       string `json:"-" yaml:"-"`
 	SourceID string `json:"-" yaml:"-"`
 	TargetID string `json:"-" yaml:"-"`
+	// Inferred marks an edge mirrored from the Wiki-layer MCTS inference
+	// (mcts.neo4j_mirror_enabled). Native extraction edges leave it false, so
+	// callers can tell the two apart without parsing the relationship type.
+	Inferred bool `json:"inferred,omitempty"`
 }
 
 type GraphData struct {

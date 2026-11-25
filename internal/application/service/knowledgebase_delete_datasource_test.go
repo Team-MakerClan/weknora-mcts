@@ -123,6 +123,12 @@ func (r *kbDeleteKBRepo) DeleteKnowledgeBase(_ context.Context, id string) error
 	return nil
 }
 
+func (r *kbDeleteKBRepo) DeleteKnowledgeBaseWithOutbox(
+	ctx context.Context, id string, _ *types.MCTSInferenceOutbox,
+) error {
+	return r.DeleteKnowledgeBase(ctx, id)
+}
+
 type kbDeleteTaskEnqueuer struct{}
 
 func (kbDeleteTaskEnqueuer) Enqueue(_ *asynq.Task, _ ...asynq.Option) (*asynq.TaskInfo, error) {

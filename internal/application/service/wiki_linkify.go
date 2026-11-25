@@ -229,6 +229,13 @@ func computeForbiddenSpans(s string) ([]span, map[string]struct{}) {
 		spans = append(spans, sp)
 	}
 
+	// Pass 1b: MCTS inferred blocks are machine-owned. Linkification must not
+	// rewrite text inside them, otherwise a rerun could corrupt the block that
+	// RevertInferredLink later needs to find byte-for-byte.
+	for _, sp := range scanInferenceBlocks(s) {
+		spans = append(spans, sp)
+	}
+
 	for i < n {
 		// Fenced code block: line starts with ``` or ~~~
 		if isFenceStart(s, i) {
@@ -414,6 +421,49 @@ func scanReferenceDefinitions(s string) []span {
 		lineStart = lineEnd
 	}
 	return out
+}
+
+// scanInferenceBlocks returns the byte ranges of `<!-- mcts:inferred run=...
+// start -->` ... `<!-- mcts:inferred run=... end -->` blocks. Unterminated
+// markers are left alone; they carry no closing boundary to protect.
+func scanInferenceBlocks(s string) []span {
+	const marker = "<!-- mcts:inferred"
+	var out []span
+	offset := 0
+	for {
+		rel := strings.Index(s[offset:], marker)
+		if rel < 0 {
+			return out
+		}
+		start := offset + rel
+		openEnd := strings.Index(s[start:], "-->")
+		if openEnd < 0 {
+			return out
+		}
+		openEnd += start + len("-->")
+		if !strings.Contains(s[start:openEnd], "start") {
+			offset = openEnd
+			continue
+		}
+		// Only the next mcts marker can close this block; a stray word "end" in
+		// prose must not terminate it.
+		nextRel := strings.Index(s[openEnd:], marker)
+		if nextRel < 0 {
+			return out
+		}
+		closeStart := openEnd + nextRel
+		closeRel := strings.Index(s[closeStart:], "-->")
+		if closeRel < 0 {
+			return out
+		}
+		closeEnd := closeStart + closeRel + len("-->")
+		if !strings.Contains(s[closeStart:closeEnd], "end") {
+			offset = closeStart
+			continue
+		}
+		out = append(out, span{start: start, end: closeEnd})
+		offset = closeEnd
+	}
 }
 
 // isFenceStart reports whether index i is at the start of a line and begins a

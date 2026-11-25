@@ -25,6 +25,7 @@ import (
 	esv7 "github.com/elastic/go-elasticsearch/v7"
 	"github.com/elastic/go-elasticsearch/v8"
 	_ "github.com/go-sql-driver/mysql" // 给 Doris (database/sql) 注册 MySQL 协议驱动
+	"github.com/hibiken/asynq"
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
 	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 	"github.com/panjf2000/ants/v2"
@@ -89,6 +90,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/im/wechat"
 	"github.com/Tencent/WeKnora/internal/im/wecom"
 	"github.com/Tencent/WeKnora/internal/im/yunzhijia"
+	deciderInfra "github.com/Tencent/WeKnora/internal/infrastructure/decider"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	infra_web_search "github.com/Tencent/WeKnora/internal/infrastructure/web_search"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -184,6 +186,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewModelCatalogRepository))
 	must(container.Provide(neo4jRepo.NewNeo4jRepository))
 	must(container.Provide(neo4jRepo.NewGraphSearchRepository))
+	must(container.Provide(neo4jRepo.NewInferredGraphMirror))
 	must(container.Provide(repository.NewGraphSearchEvidenceRepository))
 	must(container.Provide(repository.NewMCPServiceRepository))
 	must(container.Provide(repository.NewMCPToolApprovalRepository))
@@ -206,6 +209,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewDataSourceRepository))
 	must(container.Provide(repository.NewSyncLogRepository))
 	must(container.Provide(repository.NewWikiPageRepository))
+	must(container.Provide(repository.NewInferenceRepository))
+	must(container.Provide(repository.NewDeciderCacheRepository))
+	must(container.Provide(repository.NewInferenceOutboxRepository))
 	must(container.Provide(repository.NewMemoryRepository))
 	must(container.Provide(repository.NewTaskPendingOpsRepository))
 	must(container.Provide(repository.NewTaskDeadLetterRepository))
@@ -315,9 +321,26 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewMCPToolApprovalService))
 	must(container.Provide(service.NewCustomAgentService))
 	must(container.Provide(service.NewUserResourceFavoriteService))
-	must(container.Provide(service.NewWikiPageService))
+	must(container.Provide(func(
+		repo interfaces.WikiPageRepository,
+		chunkRepo interfaces.ChunkRepository,
+		kbService interfaces.KnowledgeBaseService,
+		taskPendingRepo interfaces.TaskPendingOpsRepository,
+		redisClient *redis.Client,
+		kbShareService interfaces.KBShareService,
+		mirror interfaces.InferredGraphMirror,
+	) interfaces.WikiPageService {
+		return service.NewWikiPageServiceWithInferredGraph(
+			repo, chunkRepo, kbService, taskPendingRepo, redisClient, kbShareService, mirror,
+		)
+	}))
 	must(container.Provide(service.NewWikiIngestService, dig.Name("wikiIngest")))
 	must(container.Provide(service.NewWikiLintService))
+	must(container.Provide(service.NewWikiInferenceService))
+	must(container.Provide(service.NewInferenceScheduler))
+	must(container.Provide(service.NewInferenceOutboxWorker))
+	must(container.Provide(service.NewInferenceTaskHandler, dig.Name("mctsInfer")))
+	must(container.Provide(handler.NewWikiInferenceHandler))
 	must(container.Provide(service.NewEmbedChannelService))
 	must(container.Provide(service.NewMCPEndpointService))
 	must(container.Provide(mcpserver.NewServer))
@@ -532,6 +555,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		// dequeue of pending/scheduled/retry tasks + active-task cancel).
 		must(container.Provide(router.NewAsynqInspector))
 		must(container.Provide(router.NewAsynqTaskInspector))
+		must(container.Provide(func(inspector *asynq.Inspector) service.InferenceTaskInspector {
+			return inspector
+		}))
 		// Install the distributed per-model chat concurrency governor. Only
 		// available with Redis (the shared semaphore backend); Lite mode is
 		// single-process and low-volume, so it runs ungated.
@@ -540,6 +566,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		syncExec := router.NewSyncTaskExecutor()
 		must(container.Provide(func() interfaces.TaskEnqueuer { return syncExec }))
 		must(container.Provide(func() *router.SyncTaskExecutor { return syncExec }))
+		must(container.Provide(func() service.InferenceTaskInspector {
+			return service.NewNoopInferenceTaskInspector()
+		}))
 		// Lite mode: no Redis means no asynq inspector. SyncTaskExecutor
 		// dispatches inline goroutines that the checkpoint-based abort
 		// already handles.
@@ -560,6 +589,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(datasource.NewScheduler))
 	must(container.Provide(service.NewDataSourceService))
 	must(container.Invoke(startDataSourceScheduler))
+	// MCTS coarse gate (OpenDecider-nano sidecar). Off by default; the Noop
+	// implementation keeps every candidate on the pure LLM judge path.
+	must(container.Provide(newKnowledgeDecider))
+	// MCTS LLM judge. Always provided (a disabled judge proxies every
+	// candidate) so the status endpoint can report its counters.
+	must(container.Provide(newKnowledgeJudge))
+	must(container.Invoke(startInferenceScheduler))
+	must(container.Invoke(startInferenceOutboxWorker))
 	logger.Debugf(ctx, "[Container] Data source sync framework registered")
 	must(container.Invoke(startAuditLogRetention))
 	logger.Debugf(ctx, "[Container] Audit log retention runner registered")
@@ -582,6 +619,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(chatpipeline.NewPluginExtractEntity))
 	must(container.Invoke(chatpipeline.NewPluginSearchEntity))
 	must(container.Invoke(chatpipeline.NewPluginSearchParallel))
+	must(container.Invoke(chatpipeline.NewPluginInferExpand))
 	must(container.Invoke(chatpipeline.NewPluginWikiBoost))
 	must(container.Invoke(chatpipeline.NewPluginMemoryAffinity))
 	logger.Debugf(ctx, "[Container] Chat pipeline plugins registered")
@@ -711,6 +749,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewAuthHandler))
 	must(container.Provide(service.NewDocumentProgressService))
 	must(container.Provide(handler.NewSystemHandler))
+	must(container.Provide(handler.NewDeciderHandler))
+	must(container.Provide(handler.NewOutboxHandler))
+	must(container.Invoke(registerDeciderCleanup))
 	// Dig resolves exact types; adapt the registered service to the handler's
 	// narrower SharedAgentLookup interface at the composition boundary.
 	must(container.Provide(func(
@@ -1953,6 +1994,45 @@ func initDocReaderClient(cfg *config.Config) (interfaces.DocumentReader, error) 
 	}
 }
 
+// newKnowledgeDecider selects the coarse-gate implementation. Disabled means
+// the Noop decider, whose band=bypass scores are indistinguishable from not
+// having a gate at all.
+func newKnowledgeDecider(
+	cfg *config.Config, models interfaces.ModelService, cache interfaces.DeciderCacheRepository,
+) interfaces.KnowledgeDecider {
+	if cfg == nil || !cfg.Decider.IsEnabled() {
+		return deciderInfra.NewNoop()
+	}
+	var gateCfg *config.MCTSGateConfig
+	if cfg.MCTS != nil {
+		gateCfg = cfg.MCTS.Gate
+	}
+	var engineVersion string
+	if cfg.Decider != nil {
+		engineVersion = cfg.Decider.EngineVersion
+	}
+	// zh_mode=translate reuses the workspace default chat model (Q8); a
+	// missing ModelService simply degrades translation to bypass.
+	translator := deciderInfra.NewChatTranslatorWithCache(models, gateCfg, cache, engineVersion)
+	return deciderInfra.NewManager(cfg, translator)
+}
+
+// newKnowledgeJudge builds the LLM judgment layer. The judge resolves
+// mcts.judge.model, empty meaning the workspace default chat model (Q8).
+func newKnowledgeJudge(cfg *config.Config, models interfaces.ModelService) interfaces.KnowledgeJudge {
+	return deciderInfra.NewJudge(cfg, models)
+}
+
+// registerDeciderCleanup stops the sidecar (SIGTERM, then SIGKILL) on
+// shutdown. Noop.Close is a no-op.
+func registerDeciderCleanup(cleaner interfaces.ResourceCleaner, decider interfaces.KnowledgeDecider) {
+	cleaner.RegisterWithName("KnowledgeDecider", func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupStepTimeout)
+		defer cancel()
+		return decider.Close(ctx)
+	})
+}
+
 // initOllamaService initializes the Ollama service client
 // Creates a client for interacting with Ollama API for model inference
 // Parameters:
@@ -2163,6 +2243,39 @@ func startDataSourceScheduler(scheduler *datasource.Scheduler, cleaner interface
 
 	cleaner.RegisterWithName("DataSourceScheduler", func() error {
 		scheduler.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+// startInferenceScheduler starts the optional periodic MCTS re-inference cron.
+// It is a no-op unless mcts.enabled and mcts.periodic_enabled are both on, so
+// a misconfigured cron expression only logs a warning instead of aborting boot.
+func startInferenceScheduler(scheduler *service.InferenceScheduler, cleaner interfaces.ResourceCleaner) {
+	if scheduler == nil {
+		return
+	}
+	if err := scheduler.Start(context.Background()); err != nil {
+		logger.Warnf(context.Background(), "[Container] mcts inference scheduler start failed: %v", err)
+	}
+
+	cleaner.RegisterWithName("InferenceScheduler", func() error {
+		scheduler.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+// startInferenceOutboxWorker starts the durable intent consumer. It is a no-op
+// unless mcts is enabled, matching the scheduler contract; the KB soft-delete
+// path still writes its terminal skipped row regardless.
+func startInferenceOutboxWorker(
+	worker *service.InferenceOutboxWorker, cleaner interfaces.ResourceCleaner,
+) {
+	if worker == nil {
+		return
+	}
+	worker.Start(context.Background())
+	cleaner.RegisterWithName("InferenceOutboxWorker", func() error {
+		worker.Stop()
 		return nil
 	})
 }

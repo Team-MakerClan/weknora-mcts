@@ -420,6 +420,10 @@ type wikiIngestService struct {
 	// promptWarmups serializes only the first request for a reusable Wiki page
 	// prefix. Other prefixes and already-warmed cohorts stay parallel.
 	promptWarmups sync.Map
+	// inference optionally triggers a MCTS inference run once a KB's ingest
+	// settles. nil is tolerated (feature disabled / Lite wiring), in which
+	// case ingest behaves exactly as before this was added.
+	inference interfaces.WikiInferenceService
 }
 
 type wikiPromptWarmup struct {
@@ -441,6 +445,7 @@ func NewWikiIngestService(
 	deadLetterRepo interfaces.TaskDeadLetterRepository,
 	redisClient *redis.Client,
 	spanTracker SpanTracker,
+	inference interfaces.WikiInferenceService,
 ) interfaces.TaskHandler {
 	svc := &wikiIngestService{
 		wikiService:    wikiService,
@@ -455,8 +460,23 @@ func NewWikiIngestService(
 		deadLetterRepo: deadLetterRepo,
 		redisClient:    redisClient,
 		spanTracker:    spanTracker,
+		inference:      inference,
 	}
 	return svc
+}
+
+// triggerInference asks the MCTS inference layer to enqueue a run now that
+// this KB's ingest has settled. It is deliberately best-effort: ingest must
+// not fail or retry because inference could not be scheduled, and every
+// gate (mcts.enabled, trigger_on_ingest, pending/running run dedup) lives
+// inside TriggerInference. errors are logged, never propagated.
+func (s *wikiIngestService) triggerInference(ctx context.Context, payload WikiIngestPayload) {
+	if s.inference == nil {
+		return
+	}
+	if _, err := s.inference.TriggerInference(ctx, payload.TenantID, payload.KnowledgeBaseID, types.InferenceReasonIngest); err != nil {
+		logger.Warnf(ctx, "wiki ingest: trigger inference for kb %s failed: %v", payload.KnowledgeBaseID, err)
+	}
 }
 
 // tracker returns a non-nil span tracker so callers don't have to
