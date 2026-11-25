@@ -1,451 +1,451 @@
-<p align="center">
-  <a href="https://weknora.weixin.qq.com">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/hero-en-dark.svg">
-      <img src="./docs/images/readme/hero-en-light.svg" alt="WeKnora: find the answers, and put knowledge to work. Tencent's open-source knowledge management framework for Q&A, tasks and wikis." width="100%">
-    </picture>
-  </a>
-</p>
+# MSTC Knowledge Base
 
-<p align="center">
-  <a href="https://weknora.weixin.qq.com"><img alt="Website" src="https://img.shields.io/badge/website-weknora.weixin.qq.com-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="https://weknora.weixin.qq.com/docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-read-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="./CHANGELOG.md"><img alt="Release" src="https://img.shields.io/badge/release-v0.9.0-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-b8863b?style=flat-square&labelColor=101f38"></a>
-  <a href="https://github.com/Tencent/WeKnora/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Tencent/WeKnora?style=flat-square&labelColor=101f38&color=b8863b"></a>
-  <br/>
-  <a href="https://chatbot.weixin.qq.com"><img alt="WeChat Dialog Open Platform" src="https://img.shields.io/badge/WeChat_Dialog-Open_Platform-07c160?style=flat-square&labelColor=101f38&logo=wechat&logoColor=white"></a>
-  <a href="https://chromewebstore.google.com/detail/jpemjbopikggjlmikmclgbmkhhopjdgd"><img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome-extension-4285f4?style=flat-square&labelColor=101f38&logo=googlechrome&logoColor=white"></a>
-  <a href="https://clawhub.ai/lyingbug/weknora"><img alt="ClawHub Skill" src="https://img.shields.io/badge/ClawHub-skill-ff6b35?style=flat-square&labelColor=101f38"></a>
-  <a href="https://www.npmjs.com/package/@wxg-prc-cpg/dsh-weknora"><img alt="npm @wxg-prc-cpg/dsh-weknora" src="https://img.shields.io/npm/v/@wxg-prc-cpg/dsh-weknora?style=flat-square&label=dsh-weknora&labelColor=101f38&color=cb3837&logo=npm&logoColor=white"></a>
-</p>
+**English** · [简体中文](./README_CN.md)
 
-<p align="center">
-  <b>English</b> · <a href="./README_CN.md">简体中文</a> · <a href="./README_JA.md">日本語</a> · <a href="./README_KO.md">한국어</a>
-</p>
+**MSTC is a modified version based on Tencent's open-source [WeKnora](https://github.com/Tencent/WeKnora), with respect and thanks to the original project and its contributors.** It is designed for private deployment and provides document parsing, knowledge-base management, semantic search, cited question answering, wiki organization, and multi-user workspace management. Model services are configured by the operator, and business data remains in the operator's environment.
 
-<p align="center">
-  <a href="#overview">Overview</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#whats-new">What's New</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#clients-and-integrations">Clients</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="#development">Development</a>
-</p>
+This guide is for recipients of a complete deployment package. It covers configuration, startup, verification, daily use, and upgrades. No external source repository needs to be cloned.
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/15289"><img src="https://trendshift.io/api/badge/repositories/15289" alt="Tencent/WeKnora | Trendshift" width="220" height="48"/></a>
-</p>
+Source repository: [Team-MakerClan/weknora-mcts](https://github.com/Team-MakerClan/weknora-mcts).
 
-## Overview
+## Architecture and the MSTC Core
 
-[WeKnora](https://weknora.weixin.qq.com) is an open-source, LLM-powered knowledge framework for enterprise document understanding, semantic retrieval and reasoning. It brings a team's documents together so they can be searched, reasoned over and kept up to date.
+**MSTC is the name of this distribution; its main enhancement is a knowledge-inference layer based on MCTS (Monte Carlo Tree Search).** It does not change the basic responsibilities of chat or embedding models. Instead, it adds a switchable flow on top of documents, wikis, and retrieval: candidate discovery → search → coarse filtering → final judgement → persisted inferred links → retrieval enhancement. The current default is the `assist` preset, which enables this flow.
 
-https://github.com/user-attachments/assets/de0e490a-e738-405e-bb3a-64b63edd7278
+### Technical Layers
 
-<p align="center"><sub>v0.9.0 · 2:45 · 1080p60 · English narration and subtitles</sub></p>
+| Layer | Responsibilities | Current implementation |
+| --- | --- | --- |
+| Interaction | Login, workspaces and permissions, model settings, knowledge bases, conversations, wikis, and administration | Vue 3, TypeScript, and Vite; Nginx serves the UI and proxy in Compose, while the all-in-one application image serves the UI through the Go service |
+| API and access | REST APIs, authentication, routing, MCP/Agent access | Go and Gin; routes and handlers are under `internal/router` and `internal/handler` |
+| Application services | Documents, knowledge bases, retrieval and QA, model management, wikis, tasks, and inference orchestration | `internal/application/service`; conversations use a plugin-based chat pipeline |
+| MCTS inference | Candidate generation, UCT search, budgets, decider filtering, LLM judgement, and inferred-link writes | `internal/application/service/mcts`, `inference*.go`, and `internal/infrastructure/decider` |
+| Tasks and integration | Asynchronous work, deduplication, retries, periodic sweeps, document parsing, and external model calls | Redis/Asynq, an inference outbox, DocReader gRPC, and model-provider adapters |
+| Data and infrastructure | Business data, vector/search indexes, files, graph mirroring, and dependency wiring | PostgreSQL, local or object storage, and optional Neo4j; repositories are under `internal/application/repository`, with wiring in `internal/container` |
 
-Use RAG to look things up, the agent for multi-step tasks, and the wiki to organize knowledge. All three work on the same knowledge bases.
+### Base Retrieval and Wiki Flow
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/capabilities-en-dark.svg">
-  <img src="./docs/images/readme/capabilities-en-light.svg" alt="01 RAG: answers you can check, with hybrid search, multimodal parsing and citations. 02 Agent: tasks done with knowledge and tools, with multi-step reasoning, skills and sandbox, the local browser, MCP tools and memory. 03 Wiki: documents organized into a wiki, with a knowledge graph and rollback." width="100%">
-</picture>
+1. DocReader parses documents and extracts text, images, and other supported content.
+2. Content is chunked, embedded, and indexed into searchable knowledge fragments.
+3. A query runs vector/full-text and other configured recall, optionally followed by reranking, before the chat model generates a cited answer.
+4. The wiki flow organizes material into pages and retains links between pages and their source content.
 
-**The agent's toolbox.** Skills installed from ClawHub / SkillHub / Git / ZIP run in session-persistent Docker / E2B / Cube sandboxes, with an interactive terminal and graphical desktop beside the chat. Through the BrowserSkill extension the agent operates the user's own Chrome or Edge, and external MCP services (OAuth included) can be connected and enabled tool by tool.
+This base flow works independently. The MCTS inference layer is not required to start the system or perform ordinary question answering.
 
-Beyond the three modes:
+### What MCTS Does Here
 
-- **Memory and curation**: cross-session long-term memory keeps the profile, preferences and facts a user has confirmed. Folder uploads keep their directory tree, and retrieval chunks can be edited, diffed and rolled back.
-- **Data sources and formats**: auto-sync from Feishu wiki / Feishu Drive / Confluence / GitLab / Tencent IMA / Notion / Yuque / DingTalk Docs / Seafile / RSS, with more on the way. 10+ document formats including PDF, Word, images, Excel and XMind; Office files are parsed in-process by anydoc.
-- **Channels and integrations**: Q&A in WeCom, Feishu, Slack, Telegram and other IM apps; an embed widget for external websites; a built-in MCP Server for Cursor, Claude and other AI tools; scoped API keys with a principal model for programmatic access.
-- **Models**: 29 built-in vendors with a generated model catalog, including OpenAI, DeepSeek, Qwen (Alibaba Cloud), Zhipu, Hunyuan, Gemini, MiniMax, NVIDIA, LiteLLM and Ollama.
-- **Permissions and operations**: multi-workspace RBAC (four roles, per-resource ownership, per-workspace audit log), several storage instances per workspace, a runtime task-queue dashboard with worker-pool governance, and Langfuse tracing for agent steps, token usage and pipelines.
-- **Deployment**: LLMs, vector databases and storage backends are all swappable. Deploy locally or on a private cloud and keep the data in your own environment.
+Cross-document material often contains implicit relationships: two pages may discuss the same entity, a page may lack a cross-reference, or several fragments may support a common topic. Asking an LLM to judge every possible pair is expensive, while fixed-width search cannot concentrate the budget on the most promising branches.
 
-## Quick Start
+MCTS is used to **search for wiki-page relationship combinations that deserve final judgement within explicit depth, branching, and model-call budgets**. It is not a chat model, does not directly generate the final answer, and does not replace vector retrieval.
 
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <img src="./website-docs/homepage/public/docs/_home/brands/wechat-dialog.png" width="28" height="28" alt=""><br/>
-      <sub>ONLINE</sub><br/>
-      <b>WeChat Dialog Open Platform</b><br/>
-      Manage knowledge bases online and connect Q&A to Official Accounts, Mini Programs and other WeChat scenarios.<br/><br/>
-      <a href="https://chatbot.weixin.qq.com/login">Open the platform →</a>
-    </td>
-    <td width="33%" valign="top">
-      <img src="./website-docs/homepage/public/docs/_home/brands/tencent-cloud.ico" width="28" height="28" alt=""><br/>
-      <sub>CLOUD</sub><br/>
-      <b>Tencent Cloud Lighthouse</b><br/>
-      Deploy WeKnora from an application template and run it on your own cloud server.<br/><br/>
-      <a href="https://mc.tencent.com/s69nKCVz">Deploy on Tencent Cloud →</a>
-    </td>
-    <td width="33%" valign="top">
-      <img src="./docs/images/readme/icons/server.svg" width="28" height="28" alt=""><br/>
-      <sub>SELF-HOSTED</sub><br/>
-      <b>Your own environment</b><br/>
-      Deploy with Docker or Kubernetes and configure models, storage and networking yourself.<br/><br/>
-      <a href="#run-with-docker-compose">Run with Docker Compose ↓</a>
-    </td>
-  </tr>
-</table>
+- **State**: a hypothesized set of relationship edges starting from an anchor page.
+- **Action**: attach one candidate edge or stop expanding.
+- **Selection**: UCT balances high-value branches against underexplored branches.
+- **Expansion and simulation**: expand a candidate and estimate branch value through deterministic greedy traversal and leaf-candidate scoring.
+- **Backpropagation**: propagate the simulated value along the search path to update visits and values.
+- **Output**: candidate/inferred relationships with sources, evidence, scores, audit state, and run records—not an unsupported natural-language conclusion.
 
-### Run with Docker Compose
+Candidate sources include missing cross-references, orphan pages, graph neighbors, chunk co-occurrence, same-document relationships, semantic title similarity, and taxonomy. The search body depends on read-only fact interfaces rather than directly on PostgreSQL or Neo4j, keeping infrastructure outside the search core.
 
-Requires [Docker](https://www.docker.com/), [Docker Compose](https://docs.docker.com/compose/) and [Git](https://git-scm.com/).
+### End-to-End Inference Flow
 
-```bash
-git clone https://github.com/Tencent/WeKnora.git
-cd WeKnora
-cp .env.example .env    # Edit .env as needed, see comments in the file
-docker compose pull     # Pull the latest images
-docker compose up -d    # Start core services
+```text
+Wiki pages and source references
+        ↓
+Manual run / ingest trigger / periodic sweep (switch-dependent)
+        ↓
+Inference outbox → Redis/Asynq mcts:infer task
+        ↓
+Anchor selection and multi-source candidate generation
+        ↓
+MCTS: selection → expansion → simulation → backpropagation
+        ↓
+OpenDecider-nano coarse gate (drop / borderline / keep / bypass)
+        ↓
+Structured final judgement by the LLM judge using evidence
+        ↓
+Persist eligible inferred links and run records
+        ↓
+Wiki-first retrieval / INFER_EXPAND / optional Neo4j graph mirror
 ```
 
-Then open **http://localhost** and follow the onboarding guide. A walkthrough with sample data is in the [Quickstart](https://weknora.weixin.qq.com/docs/01-getting-started/03-quickstart).
+The task layer uses a stable per-knowledge-base TaskID to prevent duplicate submission. Outbox leases, retries, and terminal states support recovery after failures. Inference runs, candidates, and applied relationships are recorded separately for auditing and troubleshooting.
 
-> [!TIP]
-> To use a local Ollama model, run `ollama serve > /dev/null 2>&1 &` first. For the Ollama embedding model name, `OLLAMA_BASE_URL`, and RAM notes, see [Configuration](https://weknora.weixin.qq.com/docs/01-getting-started/04-configuration).
+### Coarse Filtering, Final Judgement, and Degradation
 
-| Service | URL |
-|---------|-----|
-| Web UI | `http://localhost` |
-| Backend API | `http://localhost:8080` |
-| Langfuse Tracing | `http://localhost:3000` |
+- **Decider gate**: an independent OpenDecider-nano sidecar scores candidate states in batches and assigns bands to reduce expensive LLM calls. It is not a normal chat, embedding, or rerank model.
+- **LLM judge**: reads each candidate relationship and its evidence, then returns a structured score and reason. Set `mcts.judge.model` explicitly, or leave it empty to use the workspace's available-chat-model selection logic.
+- **Budgets and safety bounds**: defaults include depth 3, branching 6 per endpoint, 500 candidates, and a 20-second wall-clock budget per run. Additional limits cover gate/judge calls, inferred edges per page, and inferred-edge ratio.
+- **Fail-open degradation**: sidecar, health-check, or scoring failures move candidates to `bypass` so the LLM path can continue instead of making the main service unavailable. `decider.required=true` turns the startup dependency into a hard requirement.
 
-### Optional services
+**Newly built application images bundle the `opendecider` executable and HTTP serving dependencies; model weights are not baked into the image and are downloaded automatically on first startup.** With the default `assist` preset, the main process runs `opendecider serve --model manjunathshiva/opendecider-nano` and marks the sidecar `ready` only after weight loading, health checks, and a real inference probe succeed. Older images do not contain the program; rebuild from the updated source, for example with `docker compose up -d --build app`.
 
-Add `--profile` flags to enable additional components; multiple profiles can be combined.
+No manual decider installation is needed by default. The mirrors and storage locations are:
 
-| Profile | Adds |
-|---------|------|
-| _(default)_ | Core services |
-| `full` | All features |
-| `neo4j` | Knowledge Graph (Neo4j) |
-| `minio` | Object Storage (MinIO) |
-| `langfuse` | Tracing (Langfuse) |
+- **China-friendly mirrors**: Python build dependencies use Tsinghua's PyPI mirror, `https://pypi.tuna.tsinghua.edu.cn/simple`, while runtime weights use `https://hf-mirror.com`. Adjust `PIP_INDEX_ARG`, `OPENDECIDER_VERSION_ARG`, and `HF_ENDPOINT` in `.env` if needed.
+- **Weight directory**: the container's cache root is `/data/models/opendecider`, and the actual Hugging Face cache is **`/data/models/opendecider/hub`**. Nano files normally appear below `models--manjunathshiva--opendecider-nano/` in that cache. The corresponding `.env` keys are `HF_HOME` and `HF_HUB_CACHE`; their defaults normally need no changes.
+- **Persistence and first-start delay**: Compose mounts this directory as the named volume `decider-models`. The first download is about 0.8 GB, so `decider.boot_timeout` defaults to `30m`; later starts reuse the cache. Recreating the container preserves the volume, but `docker compose down -v` or manually deleting the volume removes the weights.
+- **Existing service (optional)**: to bypass the bundled process, set `decider.manage_process: false` and point `decider.base_url` to a service compatible with `/health`, `/v1/systemone`, and `/v1/systemone/batch`. Inside a container, `127.0.0.1` refers to the application container itself, not another decider container.
+- **When changing models**: check both `decider.model` and `--model` in `process_args` so the requested model name matches the model loaded by the sidecar.
 
-```bash
-docker compose --profile neo4j --profile minio pull
-docker compose --profile neo4j --profile minio up -d
-docker compose down     # Stop services
-```
+Download or loading failures still enter `degraded/bypass` under the fail-open design. With `required=false`, they do not block the main HTTP service, but real coarse filtering is not available in that state.
 
-### Upgrading
+Do not add the decider as a chat model under **Settings → Models**. An `[mcts]` startup line or `shadow_sample` log alone does not prove real scoring. Use `GET /api/v1/system/decider` to inspect `data.effective`, verify that the sidecar `state` is `ready`, and check `bypass` plus actual band/counter data.
 
-If you already have WeKnora running and downloaded a newer release:
+### How Inferred Results Enter Retrieval
 
-```bash
-# Set WEKNORA_VERSION in .env to the target release (e.g. 0.9.0), or keep latest
-docker compose pull     # Pull images matching WEKNORA_VERSION
-docker compose up -d    # Recreate containers with new images
-```
+- **Wiki-first (`wiki_first`)**: performs a bounded page probe in wiki-enabled knowledge bases. Strong hits use the wiki lane; insufficient results fall back to ordinary chunk retrieval. Probe policies and race scheduling are supported, and weak pages can optionally be verified by the decider.
+- **INFER_EXPAND**: after ordinary chunk recall and before reranking, follows applied inferred links by one hop and adds related wiki pages to the candidate context. The reranker can still discard expanded results.
+- **Neo4j mirror**: optionally synchronizes applied inferred links to the graph side for graph retrieval or further expansion. It is not required by the default deployment.
 
-> [!NOTE]
-> `docker compose up -d` alone reuses locally cached images and may leave the UI version out of sync with the release you downloaded. Read the [upgrade notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#upgrade-notes) before upgrading. Deployments older than v0.8.2 should also read the [v0.8.2 notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#upgrade-notes).
+These read-side capabilities consume inferred results in the appropriate state. Offline MCTS inference, wiki-first retrieval, and INFER_EXPAND are separate layers; enabling one switch does not imply that all of them are active.
 
-### Other ways to deploy
+### Presets
 
-| Option | When to use it |
-|--------|----------------|
-| **Docker Compose** | The standard deployment above: all features, multiple services |
-| **Kubernetes (Helm)** | Production clusters; the chart is in [`helm/`](./helm) |
-| **Lite single binary** | Local or low-resource use with no external dependencies (SQLite + in-memory queue); see [Lite vs. standard](./docs/LITE.md) |
-| **Desktop app** | The Lite runtime with a GUI, login-free start and a macOS host sandbox; no installer is published yet, so build it from source |
+The current default is `assist`. Use `mcts.preset` in `config/config.yaml` to switch the coherent bundle instead of combining individual switches arbitrarily:
 
-All options, hardware requirements and deployment topologies: [Installation guide](https://weknora.weixin.qq.com/docs/01-getting-started/02-installation).
+| Preset | Effective behavior |
+| --- | --- |
+| `off` | Leaves the MCTS inference layer disabled and retains base knowledge-base, retrieval, and wiki behavior. |
+| `shadow` | Enables MCTS, the decider gate, and calibration. Drop-band candidates also go to the LLM judge so gate bands can be compared with final verdicts. It does not enable wiki-first, ingest triggers, periodic sweeps, INFER_EXPAND, or Neo4j mirroring by default. |
+| `assist` | **Current default.** Adds wiki-first retrieval to inference and coarse/final judgement. Automatic triggers, periodic sweeps, INFER_EXPAND, and graph mirroring remain off. |
+| `full` | Expands the complete bundle: inference, wiki-first, ingest triggers, periodic sweeps, INFER_EXPAND, and Neo4j mirroring. Confirm model quotas, queue capacity, decider readiness, and Neo4j support before use. |
 
-> [!WARNING]
-> WeKnora ships with login authentication, but for production deployments we strongly recommend that you:
-> - deploy it in an internal / private network rather than on the public internet;
-> - avoid exposing the service directly to public networks, to prevent information leakage;
-> - configure proper firewall rules and access controls for the deployment environment;
-> - regularly update to the latest version for security patches and improvements.
+`shadow` is a short-term calibration mode, not a resource-saving mode. It does not prune the drop band and does not apply the normal per-run judge quota, so it can significantly increase model calls and cost.
 
-## What's New
+### Differences from the Base WeKnora Version
 
-### v0.9.0 <sub>· 2026-10-29 · [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0)</sub>
+| Area | Base flow | Additions or enhancements in this MSTC version |
+| --- | --- | --- |
+| Knowledge organization | Document parsing, chunk indexing, ordinary retrieval, and wiki-page organization | Cross-page candidate discovery and persisted inferred links above the wiki layer |
+| Relationship search | Existing pages, citations, retrieval scores, and ordinary graph relationships | Anchor-based MCTS selection, expansion, simulation, backpropagation, and hard budgets |
+| Judgement cost | Direct model calls when model judgement is required | Decider coarse filtering, LLM final judgement, direct-pass sampling, auditing, and failure degradation |
+| Asynchronous reliability | Existing task queues for document and knowledge work | Inference outbox, stable TaskIDs, deduplication, lease recovery, retries, and run records |
+| Retrieval reads | Chunk recall, reranking, and existing wiki capabilities | Optional wiki-first retrieval, one-hop inferred-link INFER_EXPAND, and a Neo4j inferred-graph mirror |
+| Operational control | Independent settings for base features | `off/shadow/assist/full` presets, startup status summaries, decider state, and calibration statistics |
+| Compatibility | The base flow runs directly | New capabilities default to `assist`; `off` returns to the base flow, while schema changes add inference-related tables and fields |
 
-- **[WeKnora assistant](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#assistant)**: Ask about WeKnora releases, features and configuration, then work from the current page: create agents, schedule tasks and manage knowledge, acting as you within your permissions.
-- **[Multi-agent collaboration](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#collaboration)**: Delegate independent subtasks, follow progress and bring the results together.
-- **[Automations](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#automations)**: Run one-off or recurring tasks with execution history, results and approval notifications.
-- **[Execution permissions](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#permissions)**: Read-only, confirm-before-change and automatic-write modes, with scoped session and automation grants.
-- **[Sandboxes and background work](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#sandbox)**: Optional per-user sandbox reuse, managed background shell jobs and skill rollout controls.
-- **[Parsing, sync and retrieval](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#knowledge)**: Configurable image pipelines, OCR preprocessing, deeper Feishu/Lark sync, Confluence PAT and retrieval improvements.
-- **[Upgrade notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0#upgrade-notes)**: Review database migrations, Feishu resync, the sandbox allocation gate and configuration changes.
+The central difference is **an optional, auditable knowledge-inference layer**, not a replacement for the existing RAG, model, or wiki systems. Any quality improvement on a business dataset must be established through retrieval and question-answering evaluation; enabling MCTS alone does not guarantee better answers.
 
-### v0.8.3 <sub>· 2026-10-14 · [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3)</sub>
+## 1. Before You Start
 
-- **[Image gallery](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#images)**: browse document images and filter by source, caption, OCR and image attributes.
-- **[Multimodal Embedding](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#multimodal-embedding)**: support for multimodal embedding models that encode text and images into a shared vector space, including Tencent WeMM-Embedding and Qwen3-VL-Embedding, with opt-in image-vector retrieval and compatible image-aware reranking.
-- **[Wiki graph](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#wiki-graph)**: clearer group layouts and theme captions, with group focus, switching and return to the full graph.
-- **[Source citations](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#conversation)**: navigate from an answer to the cited passage in the original document.
-- **[Chat and tools](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#tools)**: on-demand attachment reading without a sandbox, unread replies, @ mention search, Docker terminals, Lite host skills and MCP interoperability updates.
-- **[Administration and integrations](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#administration)**: platform user management, invitation-only signup mode, administrator model catalog, WeMM embeddings, TEI/Pinecone/Cohere reranking, Seafile and Traditional Chinese.
-- **[Reliability](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#other-changes)**: broad retrieval, parsing, datasource, Wiki, OAuth and CLI fixes. Review [upgrade requirements](https://weknora.weixin.qq.com/docs/07-releases/v0.8.3#upgrade-notes) for registration modes, empty tool lists, database migrations and reindexing.
+### Requirements
 
-### v0.8.2 <sub>· 2026-09-24 · [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2)</sub>
+- Docker with a working Docker Compose v2 installation.
+- Docker Engine with the Compose plugin on Linux servers, or Docker Desktop on Windows and macOS.
+- Network access to package repositories, container registries, and dependency download sites for the first build.
+- Available host ports. A source Compose deployment defaults to `80` for the web interface and `8080` for the backend API. The currently running all-in-one application image uses host port `18080`, mapped to container port `8080`.
+- Sufficient CPU, memory, and external model capacity for document parsing, embedding, and generation workloads.
 
-Agents can operate the browser on your computer, knowledge bases can be published to other AI tools over MCP, and a running conversation can be steered, forked or rewound.
-
-- **[Local Browser (BrowserSkill)](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#local-browser)**: agents drive the user's own Chrome / Edge through the open-source BrowserSkill extension, with a live task preview, pause / resume and hand-off for logins and CAPTCHAs.
-- **[Built-in MCP Server](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#mcp-server)**: per-workspace `/mcp/<endpoint_id>` endpoints over Streamable HTTP, each with its own token, knowledge-base scope, rate limit and tool groups. The Python `mcp-server/` is deprecated.
-- **[Conversation control](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#conversation-control)**: append requirements to a running turn, fork from any earlier question, rewind in place with sandbox checkpoints, and pick reasoning effort per session. Generated files are collected in a new artifacts library.
-- **[Sandbox](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#sandbox)**: interactive terminal and graphical desktop; macOS Lite host sandbox with project folders; a sidebar Toolbox for skills, MCP services and the browser connection.
-- **[Models](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#models)**: rebuilt model catalog (27 built-in vendors with generated context-window, max-output, reasoning and vision metadata). Agent retrieval tools are consolidated into `search_knowledge` / `read_document` / `list_documents`.
-- **[Knowledge and platform](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#knowledge)**: Confluence and DingTalk Docs data sources; Bocha and Serply web search; Japanese UI; per-channel IM reply language; whitelist-only outbound mode.
-
-> [!IMPORTANT]
-> **Breaking:** DingTalk channels are Stream-only, and sandbox commands run as `root`. See the [upgrade notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.2#upgrade-notes).
-
-### v0.8.0 <sub>· [release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.8.0)</sub>
-
-- **Skill sandbox runtime**: session-persistent Docker / E2B / Cube backends with per-tenant network policy; the Local host-process backend is removed and Docker is opt-in.
-- **Tenant skill catalog**: install from ClawHub / SkillHub / git / zip, with per-sandbox snapshots, live progress, file browse/edit, and personal and workspace env vars.
-- **Cross-session long-term memory**: profile / preference / fact / task / interest, auto-extracted with user confirmation, plus `search_memory`.
-- **Parsing and sources**: in-process anydoc office parser; GitLab and Tencent IMA data sources; XMind parsing.
-- **Ecosystem**: official DeepSeek Harness plugin `@wxg-prc-cpg/dsh-weknora`; LiteLLM; Exa and Metaso web search.
-- **Chat**: chat artifacts, question outline and timestamps; context compaction and provider prompt-cache markers.
-- **Security**: OIDC JWKS verification, optional complex passwords, document auto-tagging, and broad sandbox/security hardening.
-
-<details>
-<summary><b>Earlier releases (v0.2.0 – v0.7.2)</b></summary>
-
-<br/>
-
-- **v0.7.2** — Product documentation site; knowledge base folder tree; chunk editing with revision history; wiki page revisions; directly loadable file URLs (`resource_urls=public`); Feishu Drive data source; batch tagging; MCP Server 1.1 (29 tools); AWS S3 default credential chain.
-- **v0.7.1** — Yunzhijia IM; Volcengine rerank; Zhipu AI web search; platform-scoped API keys; per-KB activity audit; FAQ filtering, tagging and export; Langfuse OTLP tracing; one-click Markdown export.
-- **v0.7.0** — Scoped API keys and principal model; task-queue dashboard and worker-pool governance; multiple storage instances per workspace; temporary chat attachments; `@Skill / @MCP` mentions; mid-conversation MCP OAuth; QQBot and Lark IM; Redis TLS; `weknora` CLI v0.10.
-- **v0.6.3** — Website embed widget & Integrations Center (secure-mode token exchange + rate limits); chat experience overhaul (citation popovers, RAG pipeline progress, streaming markdown); document multi-tag & batch reparse; Wiki folders & hierarchy navigation; RSS data source; MCP OAuth2; EPUB / MHTML parsing; agent model-readiness checks; model test debugger; session source filter; workspace deletion UI.
-- **v0.6.2** — Per-upload process configuration with upload-confirm dialog; document reparse with `process_config`; `weknora` CLI v0.9 (bundled Agent Skills, `session stop`, auth/profile harmonization); KB marquee multi-select; HNSW index for 1024-dim pgvector embeddings; chat resources store refactor; Langfuse-only tracing (Jaeger removed).
-- **v0.6.1** — Document parsing trace timeline (Langfuse-style span tree with stage-by-stage progress + stop-parse); OpenSearch vector store driver; declarative built-in models via YAML; system admin & consolidated platform settings + audit log; new-user onboarding guide; settings UI redesign; `weknora` CLI v0.7 / v0.8 (agent-first wire contract, NDJSON, `--dry-run`); OpenDataLoader + PaddleOCR-VL parsers; MCP server multi-transport (stdio / SSE / HTTP); per-model thinking-mode config; Tencent LKEAP rerank + native Gemini embeddings + MiniMax-M3.
-- **v0.6.0** — Workspace RBAC (4-tier role matrix `Owner` / `Admin` / `Contributor` / `Viewer` + per-KB ownership + per-workspace audit log), workspace member management & multi-workspace UX, self-service workspaces; `weknora` CLI v0.4 GA with `mcp serve`; KB retrieval fan-out across vector stores; AES-256-GCM credential encryption + docreader gRPC TLS + Token; Zhipu embedder + Huawei OBS; server-side user preferences; Go 1.26.0. See [Tenants & auth](https://weknora.weixin.qq.com/docs/03-features/01-tenant-auth).
-- **v0.5.2** — Wiki ingest scales to 40k-document KBs (task queue + DLQ); MCP human-in-the-loop tool approval; Anthropic / Apache Doris / Tencent VectorDB / KS3 / SearXNG backends; adaptive 3-tier chunking with live preview; global ⌘K command palette; Yuque connector + WeChat Mini Program; `weknora` CLI preview.
-- **v0.5.1** — Knowledge-base batch management; workspace-wide IM channels overview; session search + user-scoped pinning; unified Model / Web Search / MCP settings cards; per-agent LLM timeout; desktop workspace switching.
-- **v0.5.0** — Wiki Mode GA — agents auto-generate structured, interlinked Markdown wiki pages with a knowledge graph; wiki browser + visual graph in the UI.
-- **v0.4.0** — WeKnora Cloud (hosted LLM + parsing); Chrome Extension; ClawHub Skill; WeChat IM; attachment processing; Azure OpenAI / Alibaba OSS; Notion connector; Baidu + Ollama web search; VectorStore management.
-- **v0.3.6** — ASR (audio); Feishu data-source auto-sync; OIDC; IM quote-reply context + thread-based sessions; document summarization; Tavily search; parallel tool calling; agent @mention scope restriction.
-- **v0.3.5** — Telegram / DingTalk / Mattermost IM; IM slash commands + QA queue; suggested questions; VLM auto-describe MCP tool images; Novita AI; channel tracking.
-- **v0.3.4** — WeCom / Feishu / Slack IM; multimodal image support; NVIDIA model API; Weaviate; AWS S3; AES-256-GCM API-key encryption; built-in MCP service; hybrid-search optimization; `final_answer` tool.
-- **v0.3.3** — Parent-child chunking; KB pinning; fallback response; passage cleaning for rerank; storage auto-creation; Milvus.
-- **v0.3.2** — Knowledge Search entry; per-source parser & storage engine config; image rendering in local storage; document preview; Volcengine TOS; Mermaid rendering; batch session management; memory graph preview.
-- **v0.3.0** — Shared Space; Agent Skills + sandboxed execution; custom agents; Data Analyst agent; thinking mode; Bing / Google web search; API Key auth; Helm chart; Korean i18n; Qdrant.
-- **v0.2.0** — Agent Mode (ReACT); multi-type knowledge bases (FAQ + document); conversation strategy config; DuckDuckGo web search; MCP tool integration; new UI with agent mode switching; MQ async task management.
-
-Full history: [`CHANGELOG.md`](./CHANGELOG.md).
-
-</details>
-
-## Product Tour
-
-### Quick Q&A and smart reasoning
-
-**Two ways to ask.** Quick Q&A answers from the knowledge base with RAG and cites the sources it used. In smart reasoning the agent plans multi-step work, searching, reading documents and calling tools and skills, and shows each step in the conversation. [Docs →](https://weknora.weixin.qq.com/docs/03-features/18-chat-experience)
-
-<a href="./docs/images/readme/spotlight-qa-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-qa-dark.webp">
-  <img src="./docs/images/readme/spotlight-qa-light.webp" alt="Quick Q&A and smart reasoning" width="100%">
-</picture>
-</a>
-
-### Local browser
-
-**Operate the browser on your computer.** Through Tencent's open-source BrowserSkill extension, the agent opens pages and fills in forms in your own Chrome or Edge, and hands over to you for logins and CAPTCHAs. [Docs →](https://weknora.weixin.qq.com/docs/05-clients/09-local-browser)
-
-<a href="./docs/images/readme/spotlight-browser-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-browser-dark.webp">
-  <img src="./docs/images/readme/spotlight-browser-light.webp" alt="Local browser" width="100%">
-</picture>
-</a>
-
-### Skills and sandbox
-
-**Run skills and produce files.** Docker, E2B and Cube backends are supported. Turns in the same session share one workspace, and generated files can be previewed and downloaded. Open the graphical desktop or interactive terminal beside the chat to follow each step and take over when needed. [Docs →](https://weknora.weixin.qq.com/docs/03-features/22-skills-sandbox)
-
-<a href="./docs/images/readme/spotlight-sandbox-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-sandbox-dark.webp">
-  <img src="./docs/images/readme/spotlight-sandbox-light.webp" alt="Skills and sandbox" width="100%">
-</picture>
-</a>
-
-### Toolbox: MCP services and skills
-
-**Tools the agent can use.** Connect external MCP services and choose, tool by tool, which are enabled and which calls need approval. Install skills from ClawHub, SkillHub, Git or ZIP, manage them per workspace, and reuse them across sandboxes. [Docs →](https://weknora.weixin.qq.com/docs/03-features/22-skills-sandbox)
-
-<a href="./docs/images/readme/spotlight-toolbox-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-toolbox-dark.webp">
-  <img src="./docs/images/readme/spotlight-toolbox-light.webp" alt="Toolbox: MCP services and skills" width="100%">
-</picture>
-</a>
-
-### Automatic wiki
-
-**Documents organized into a browsable wiki.** With Wiki enabled, WeKnora extracts people, products and concepts from knowledge-base documents into pages with source citations, organized by directory. The knowledge graph shows how pages relate; pages can be edited directly and every change can be rolled back. [Docs →](https://weknora.weixin.qq.com/docs/03-features/14-wiki)
-
-<a href="./docs/images/readme/spotlight-wiki-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-wiki-dark.webp">
-  <img src="./docs/images/readme/spotlight-wiki-light.webp" alt="Automatic wiki" width="100%">
-</picture>
-</a>
-
-### Observability
-
-**Tracing and runtime monitoring.** Langfuse traces the reasoning, tool calls and token usage of each agent step. The document parsing timeline shows progress stage by stage, and the task-queue dashboard lists queued and failed tasks. [Docs →](https://weknora.weixin.qq.com/docs/03-features/16-observability)
-
-<a href="./docs/images/readme/spotlight-observability-light.webp">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/spotlight-observability-dark.webp">
-  <img src="./docs/images/readme/spotlight-observability-light.webp" alt="Observability" width="100%">
-</picture>
-</a>
-
-## Architecture
-
-<a href="./docs/images/readme/architecture-en-light.svg">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/readme/architecture-en-dark.svg">
-  <img src="./docs/images/readme/architecture-en-light.svg" alt="WeKnora architecture: clients and channels connect to the WeKnora app, where RAG Q&A, agent reasoning and auto wiki share one knowledge pipeline; the app calls runtime services and stores data in PostgreSQL, Redis and optional stores" width="100%">
-</picture>
-</a>
-
-A modular pipeline from document parsing, vectorization and retrieval to LLM inference, in which every component can be replaced or extended. It runs locally or on a private cloud, and the Web UI needs no setup to get started. More: [Architecture overview](https://weknora.weixin.qq.com/docs/02-architecture/01-overview) · [RAG pipeline](https://weknora.weixin.qq.com/docs/02-architecture/04-rag-pipeline) · [Extension points](https://weknora.weixin.qq.com/docs/06-development/03-extension-points).
-
-## Features
-
-| Area | Highlights |
-|------|------------|
-| [Q&A and agent](https://weknora.weixin.qq.com/docs/03-features/07-agent) | Quick Q&A answers from knowledge bases with citations; smart reasoning runs a ReAct agent over knowledge bases, web search, MCP tools, skills and the local browser. Steer, fork or rewind a running conversation, and keep [long-term memory](https://weknora.weixin.qq.com/docs/03-features/23-memory) across sessions |
-| [Wiki](https://weknora.weixin.qq.com/docs/03-features/14-wiki) | Agent-generated, interlinked wiki pages with a knowledge graph; in-browser editing, revision diff and rollback |
-| [Skills and sandbox](https://weknora.weixin.qq.com/docs/03-features/22-skills-sandbox) | Skill catalog installed from ClawHub / SkillHub / Git / ZIP; session-persistent Docker / E2B / Cube sandboxes with network policy; terminal and graphical desktop beside the chat |
-| [Knowledge bases](https://weknora.weixin.qq.com/docs/03-features/02-knowledge-base) | FAQ, document and wiki bases; folder tree; chunk editing with revisions; per-upload parsing, chunking and multimodal settings; auto-tagging |
-| [Retrieval](https://weknora.weixin.qq.com/docs/03-features/05-retrieval-engines) | Keyword + vector hybrid search, rerank, parent-child chunking and GraphRAG ([Neo4j](https://weknora.weixin.qq.com/docs/03-features/09-knowledge-graph)); end-to-end evaluation with recall and BLEU / ROUGE |
-| [Access and security](https://weknora.weixin.qq.com/docs/03-features/01-tenant-auth) | Workspace RBAC with four roles and an audit log; scoped API keys; OIDC; AES-256-GCM credential encryption; SSRF-safe outbound requests with a whitelist-only mode |
-| [Operations](https://weknora.weixin.qq.com/docs/03-features/16-observability) | Langfuse tracing for agent steps, tokens and pipelines; document parsing timeline; task-queue dashboard with worker pools; automatic migrations on upgrade |
-
-### Supported backends
-
-| Component | Options |
-|-----------|---------|
-| [LLMs](https://weknora.weixin.qq.com/docs/03-features/06-models) | 29 built-in vendors, including OpenAI / Azure OpenAI / Anthropic / DeepSeek / Qwen / Zhipu / Hunyuan / Doubao / Gemini / MiniMax / NVIDIA / SiliconFlow / OpenRouter / LiteLLM / Ollama |
-| Embeddings | Ollama / BGE / GTE / Zhipu / OpenAI-compatible APIs |
-| Vector databases | PostgreSQL (pgvector + ParadeDB) / Elasticsearch / OpenSearch / Milvus / Weaviate / Qdrant / Apache Doris / Tencent VectorDB |
-| [Object storage](https://weknora.weixin.qq.com/docs/03-features/19-storage-backends) | Local / Tencent Cloud COS / MinIO / AWS S3 / Volcengine TOS / Alibaba Cloud OSS / Kingsoft Cloud KS3 / Huawei Cloud OBS |
-| [Document formats](https://weknora.weixin.qq.com/docs/03-features/03-document-parsing) | PDF / Word / PPT / Excel / CSV / TXT / Markdown / HTML / EPUB / MHTML / JSON / XMind / images |
-| [Data sources](https://weknora.weixin.qq.com/docs/03-features/10-datasource) | Feishu wiki / Feishu Drive / Lark / Confluence / GitLab / Tencent IMA / Notion / Yuque / DingTalk Docs / Seafile / RSS |
-| [IM channels](https://weknora.weixin.qq.com/docs/03-features/12-im-integration) | WeCom / Feishu / Lark / QQBot / Slack / Telegram / DingTalk / Mattermost / WeChat / Yunzhijia |
-| [Web search](https://weknora.weixin.qq.com/docs/03-features/11-web-search) | DuckDuckGo / Bing / Google / Tavily / Baidu / Ollama / SearXNG / Keenable / Zhipu AI / Exa / Metaso / Bocha / Serply / SearchApi |
-| Deployment | Docker Compose / Kubernetes (Helm) / Lite single binary / desktop app; offline and private-cloud installs; UI in Chinese, English, Japanese, Korean and Russian |
-
-## Clients and Integrations
-
-| | Client | What it does |
-|:-:|--------|--------------|
-| <img src="./docs/images/readme/icons/terminal.svg" width="22" height="22" alt=""> | [**CLI `weknora`**](./cli/README.md) | Agent-first command line for the full API, with a curated MCP tool surface and bundled Agent Skills |
-| <img src="./docs/images/readme/icons/plug.svg" width="22" height="22" alt=""> | [**Built-in MCP Server**](https://weknora.weixin.qq.com/docs/03-features/08-mcp) | Publishes knowledge bases to Cursor, Claude and other MCP clients over Streamable HTTP; the Python [`mcp-server/`](./mcp-server/MCP_CONFIG.md) is deprecated |
-| <img src="./website-docs/homepage/public/docs/_home/brands/browserskill.png" width="22" height="22" alt=""> | [**Local Browser (BrowserSkill)**](https://weknora.weixin.qq.com/docs/05-clients/09-local-browser) | Lets agents operate the user's own Chrome / Edge |
-| <img src="./website-docs/homepage/public/docs/_home/brands/chrome.svg" width="22" height="22" alt=""> | [**Chrome Extension**](https://chromewebstore.google.com/detail/jpemjbopikggjlmikmclgbmkhhopjdgd) | Select text, images, or entire pages in the browser and save them as knowledge entries with one click, without copy-paste or file upload |
-| <img src="./docs/images/readme/icons/phone.svg" width="22" height="22" alt=""> | [**WeChat Mini Program**](./miniprogram/README.md) | Lightweight mobile client: configure API access, select knowledge bases, import URLs, and ask knowledge chat from WeChat |
-| <img src="./docs/images/readme/icons/skills.svg" width="22" height="22" alt=""> | [**ClawHub Skill**](https://clawhub.ai/lyingbug/weknora) | A WeKnora skill on ClawHub for document import, hybrid search and knowledge management via the REST API |
-| <img src="./website-docs/homepage/public/docs/_home/brands/deepseek-color.svg" width="22" height="22" alt=""> | [**DeepSeek Harness plugin**](https://www.npmjs.com/package/@wxg-prc-cpg/dsh-weknora) | Gives `dsh` coding agents four read-only tools: search, read document, ask and list knowledge bases |
-| <img src="./docs/images/readme/icons/code.svg" width="22" height="22" alt=""> | [**Website Embed Widget**](https://weknora.weixin.qq.com/docs/03-features/13-embed-channel) | Publishes agents on external sites |
-| <img src="./docs/images/readme/icons/braces.svg" width="22" height="22" alt=""> | [**Go SDK**](https://weknora.weixin.qq.com/docs/05-clients/03-go-sdk) | CRUD for knowledge bases, documents and sessions, plus SSE streaming Q&A |
-| <img src="./website-docs/homepage/public/docs/_home/brands/wechat-dialog.png" width="22" height="22" alt=""> | [**WeChat Dialog Open Platform**](https://chatbot.weixin.qq.com) | Hosted Q&A built on WeKnora: upload knowledge and publish a Q&A service in WeChat without writing code |
-
-### Command-Line Interface
-
-`weknora` is the official CLI for driving the API from a terminal or an AI agent. It is **agent-first**: every command emits a stable JSON envelope by default (with typed error codes mapped to exit codes), and `--format text` renders for humans. It also serves a curated MCP tool surface (`weknora mcp serve`) and ships bundled Agent Skills.
+Check the Docker installation:
 
 ```bash
-weknora profile add prod --host https://kb.example.com --use
-weknora auth login
-weknora kb list
-weknora link --kb my-knowledge-base    # bind the current directory
-weknora doc upload notes.md
-weknora chat "summarise the design doc"
+docker version
+docker compose version
 ```
 
-For headless / CI use, set `WEKNORA_API_KEY` + `WEKNORA_HOST` and skip `auth login`; no credentials are written to disk. See [`cli/README.md`](./cli/README.md) for install + 5-minute quickstart and [`cli/AGENTS.md`](./cli/AGENTS.md) for the operational contract AI agents rely on.
+### Package Layout
 
-## Documentation
+Extract the complete package and preserve its directory structure. Run every command from the root directory containing `docker-compose.yml`. Do not copy the Compose file elsewhere and start it alone: the build also requires the application source, frontend directory, `docker/`, `config/`, and related files.
 
-The full product documentation lives at **[weknora.weixin.qq.com/docs](https://weknora.weixin.qq.com/docs/)** (in Chinese), organized as Getting Started → Architecture → Features → API → Clients → Development and covering ~360 API endpoints and ~150 environment variables.
+## 2. First Deployment
 
-| Start here | |
-|------------|---|
-| [Introduction](https://weknora.weixin.qq.com/docs/01-getting-started/01-introduction) | Capabilities overview |
-| [Installation](https://weknora.weixin.qq.com/docs/01-getting-started/02-installation) | Docker Compose, Helm, Lite and desktop |
-| [Configuration](https://weknora.weixin.qq.com/docs/01-getting-started/04-configuration) | Environment variables and models |
-| [Troubleshooting FAQ](https://weknora.weixin.qq.com/docs/01-getting-started/05-troubleshooting) | Common problems and fixes |
-| [API reference](https://weknora.weixin.qq.com/docs/04-api/01-api-overview) | REST API overview |
-| [Release notes](https://weknora.weixin.qq.com/docs/07-releases/v0.9.0) | What changed in each release |
+### 2.1 Create the Environment File
 
-## Development
-
-If you need to frequently modify code, you don't need to rebuild Docker images every time. Use fast development mode:
+Linux / macOS:
 
 ```bash
-make dev-start      # Start infrastructure
-make dev-app        # Start backend (new terminal)
-make dev-frontend   # Start frontend (new terminal)
+cp .env.example .env
 ```
 
-- Frontend modifications auto hot-reload (no restart needed)
-- Backend modifications quick restart (5-10 seconds, supports Air hot-reload)
-- No need to rebuild Docker images
-- Supports IDE breakpoint debugging
+Windows PowerShell:
 
-See the [Development guide](https://weknora.weixin.qq.com/docs/06-development/01-dev-guide) for details.
+```powershell
+Copy-Item .env.example .env
+```
 
-The documentation site and product homepage are built from [`website-docs/`](./website-docs/README.md). With Node.js 24, run `cd website-docs && npm run setup && npm run build && npm run preview` to preview both together; the unified static output serves the homepage at `/` and documentation at `/docs/`. See the directory's README for Nginx and Docker deployment.
+The `.env` file contains database passwords and encryption keys. Keep it inside the deployment environment, do not distribute it to unrelated parties, and do not commit it to a public repository.
 
-## Contributing
+### 2.2 Set the Required Values
 
-Welcome to submit [Issues](https://github.com/Tencent/WeKnora/issues) or Pull Requests.
+Open `.env` and review at least the following settings:
 
-- **Process:** Fork → Create branch → Commit changes → Open PR
-- **Standards:** Format code with `gofmt`, follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:` / `fix:` / `docs:` / `test:` / `refactor:`)
+| Setting | Purpose |
+| --- | --- |
+| `DB_PASSWORD` | PostgreSQL password. Set a unique, strong password before the first startup; do not keep the example password. |
+| `REDIS_PASSWORD` | Redis password. Use a separate, strong password instead of the example value. |
+| `JWT_SECRET` | Signing key for login tokens. Set an explicit random key so restarts do not disrupt login state unexpectedly. |
+| `SYSTEM_AES_KEY` | Encryption key for sensitive stored configuration. It must be exactly **32 ASCII bytes** and must be retained permanently. |
+| `FRONTEND_PORT` | Web port, default `80`. Change it if the port is already occupied. |
+| `APP_PORT` | Host port mapped to the backend API, default `8080`. |
+| `TZ` | Time zone, default `Asia/Shanghai`. Adjust it for the deployment location. |
+| `DISABLE_REGISTRATION` | Controls public registration. Keep it `false` while creating the initial account, then set it to `true` if self-registration is not required. |
 
-<details>
-<summary><b>Validating your change</b></summary>
-
-<br/>
-
-For a focused PR, validate the changed scope first:
+Random keys can be generated with OpenSSL:
 
 ```bash
-git fetch origin main
-git diff --check origin/main...HEAD
-golangci-lint run --new-from-rev=origin/main ./...
-go test ./path/to/changed/package -count=1
+# JWT_SECRET: 64 hexadecimal characters
+openssl rand -hex 32
+
+# SYSTEM_AES_KEY: 32 hexadecimal characters, representing 32 ASCII bytes
+openssl rand -hex 16
 ```
 
-Run `gofmt` on changed Go files before committing. For frontend changes, run the relevant tests from `frontend/` and use `npm run type-check` when the change affects TypeScript or Vue components.
+Copy the outputs into the corresponding settings. Never use example keys in a production deployment.
 
-The full maintainer gate remains:
+### 2.3 Keep the Default Internal Service Addresses
+
+When using the PostgreSQL, Redis, document parser, and local file storage included in the package, retain these defaults:
+
+```dotenv
+DB_DRIVER=postgres
+DB_HOST=postgres
+DB_PORT=5432
+STREAM_MANAGER_TYPE=redis
+REDIS_ADDR=redis:6379
+DOCREADER_ADDR=docreader:50051
+STORAGE_TYPE=local
+LOCAL_STORAGE_BASE_DIR=/data/files
+AUTO_MIGRATE=true
+```
+
+Review `DB_USER` and `DB_NAME` before the database is initialized and keep them stable afterward. Do not casually change the database name, database account, or storage location on an instance that already contains data.
+
+If external databases, Redis, object storage, or vector stores are required, update the relevant settings for the actual environment and remove conflicting internal connection addresses.
+
+### 2.4 Build and Start
 
 ```bash
-make fmt
-make lint
-make test
+docker compose up -d --build
 ```
 
-`make fmt` formats the entire Go repository, so run it only with a clean worktree and review the resulting diff. Some full-suite tests require local infrastructure or service configuration. If a full check fails for an unrelated baseline or environment reason, include the exact command and failure in the PR while still providing passing targeted tests for your change.
+This builds the application, web frontend, and document parser images, then starts the required services. The first build downloads base images and dependencies. Slow or unstable networking can make it take longer or fail; fix the network or registry configuration before retrying.
 
-</details>
+This command is for the package's **source Compose deployment**, not for starting the currently running `weknora-full-app` all-in-one application container. The access addresses for the two forms are distinguished in the next section.
 
-### Contributors
+Database initialization and migrations run automatically at startup. Keep `AUTO_MIGRATE` enabled for a standard deployment.
 
-Thanks to everyone who has contributed:
+### 2.5 Verify the Services
 
-[![Contributors](https://contrib.rocks/image?repo=Tencent/WeKnora)](https://github.com/Tencent/WeKnora/graphs/contributors)
+```bash
+docker compose ps
+docker compose logs --tail=100 app
+docker compose logs --tail=100 docreader
+```
 
-## License
+Confirm that the application is healthy and database migrations have completed without errors. The commands above and the following default addresses apply to a **source Compose deployment**:
 
-This project is licensed under the [MIT License](./LICENSE). You are free to use, modify, and distribute the code with proper attribution.
+- Web interface: `http://localhost` (the host port is set by `FRONTEND_PORT`, default `80`)
+- Backend health check: `http://localhost:8080/health` (the host port is set by `APP_PORT`, default `8080`)
+
+If `FRONTEND_PORT` was changed to `8081`, for example, open `http://localhost:8081`.
+
+The **currently running all-in-one application container**, `weknora-full-app`, uses the port mapping `18080:8080`, so its addresses are:
+
+- Web interface and API entry point: `http://localhost:18080`
+- Health check: `http://localhost:18080/health`
+
+Here, `8080` is the application port inside the container, not the host access port for this all-in-one instance. On a remote server, replace `localhost` with the server address and allow the actual host port through the firewall or security group.
+
+### 2.6 Create an Account
+
+There is **no preinstalled default or test account**. Open `/register`, create an account, and then sign in through the login page.
+
+The default password rule is 8–32 characters containing both letters and numbers. If stricter password rules are enabled, follow the requirements shown in the interface.
+
+For production use, disable public registration after creating the initial accounts:
+
+```dotenv
+DISABLE_REGISTRATION=true
+```
+
+Apply the change:
+
+```bash
+docker compose up -d
+```
+
+### 2.7 Add and Select Models
+
+Model setup has two steps: adding models and selecting the models to use. Adding a model does not automatically switch every workload to it.
+
+#### Add and Test Models
+
+After signing in, open **Settings → Models**, then enter, save, and test the available model services:
+
+1. **Chat model (Chat / KnowledgeQA)**: required for knowledge-base answers, agents, summaries, and generation tasks.
+2. **Embedding model**: required for knowledge-base creation, document vectorization, and semantic retrieval.
+3. **Rerank model**: optional; reranks retrieval results.
+4. **Vision-language model (VLM)**: optional; used for image understanding and multimodal document parsing.
+5. **Speech recognition model (ASR)**: optional; transcribes audio and video content.
+
+A typical configuration includes the provider, model name, Base URL, and API Key. Model names and endpoints must match the actual provider. Compatible hosted APIs and local model services can be used, but the application container must be able to reach their addresses.
+
+#### Set Defaults and Select Models per Task
+
+1. In the workspace's **Default Configuration**, select the default chat, lightweight-generation, embedding, rerank, VLM, and ASR models for that workspace.
+2. When an agent, knowledge base, or individual conversation provides a model selector, explicitly choose a model for that resource or task; not every scenario must use the same chat model.
+3. The precedence is **an explicitly selected resource/task model > the workspace default > the deployment's built-in default**. If no separate selector is available, the workspace default is normally used.
+
+#### Models Used by MSTC Inference
+
+- `mcts.judge.model` specifies only the LLM that performs final judgement of MCTS candidate relationships. If empty, the workspace's available-chat-model selection logic is used.
+- OpenDecider-nano is an independent coarse-filtering sidecar. Newly built application images include the program; weights download automatically on first startup into `/data/models/opendecider/hub` and persist across container recreation. It does not appear as a chat model in ordinary model selectors and does not replace embedding or rerank models.
+
+The web interface can still open when models are missing or unreachable, but document embedding, question answering, and other generation tasks will not complete correctly.
+
+### 2.8 Start Using the System
+
+1. Create a knowledge base and select the configured models.
+2. Upload documents and wait for parsing and indexing to finish.
+3. Ask questions in the knowledge base and verify the answers and citations.
+4. Create wikis, manage workspace members, or import additional material as needed.
+
+External model calls may incur charges. Before importing a large document set, confirm model quotas, concurrency limits, and pricing.
+
+## 3. Configuration
+
+### `.env` and `config/config.yaml`
+
+- `.env` stores deployment settings such as ports, database, Redis, storage, keys, and registration policy.
+- `config/config.yaml` contains application runtime configuration and is mounted into the application container. Back it up with the deployment if it has been customized.
+
+After changing `.env`, rebuilding images is normally unnecessary. Recreate the affected containers so they read the updated values:
+
+```bash
+docker compose up -d
+```
+
+### MSTC Feature Switches
+
+**MSTC is enabled by default with the `assist` preset.** If `mcts.preset` is omitted, the code also expands it as `assist`. This default enables MCTS, the decider gate, and wiki-first retrieval, but not ingest triggers, periodic sweeps, INFER_EXPAND, or Neo4j mirroring. New images bundle the decider program and download its weights on first startup; download or loading failures degrade the gate to `bypass`.
+
+The switches are in `config/config.yaml` under the deployment root, which Compose mounts into the application container. Edit the existing keys rather than appending duplicate top-level `wiki_first`, `mcts`, or `decider` blocks.
+
+To disable the complete layer, change the corresponding existing keys to:
+
+```yaml
+wiki_first:
+  enabled: false
+
+mcts:
+  preset: "off"
+  enabled: false
+  gate:
+    enabled: false
+
+decider:
+  enabled: false
+```
+
+Changing only `mcts.enabled` to `false` is insufficient because the default preset expands it back to enabled. `preset: "off"` also conflicts with any explicitly enabled individual switch and causes startup validation to fail; disable any other MCTS switches you previously enabled. To restore the default, set `preset` back to `"assist"` and restore the four `enabled` values above to `true`.
+
+The supported presets are `off`, `shadow`, `assist`, and `full`; see **Presets** above. Do not enable `full` without assessing model quotas, queue capacity, and supporting components. `shadow` also sends every candidate to final judgement and can significantly increase model calls.
+
+Run `docker compose restart app` after editing, check the `[mcts] preset=... gate=...` startup summary, and use the authenticated `GET /api/v1/system/decider` endpoint to inspect actual state. Default-on MSTC does not remove the need for a chat model: ordinary question answering and LLM final judgement still cannot complete without a usable model.
+
+## 4. Routine Operations
+
+### Apply Configuration Changes
+
+```bash
+docker compose up -d
+```
+
+### Restart the Application
+
+```bash
+docker compose restart app
+```
+
+### Stop and Resume
+
+```bash
+# Stop services while preserving containers and data volumes
+docker compose stop
+
+# Resume stopped services
+docker compose start
+```
+
+### View Logs
+
+```bash
+docker compose logs -f app
+docker compose logs -f docreader
+docker compose logs -f postgres
+```
+
+Press `Ctrl+C` to stop following logs; this does not stop the containers.
+
+### Remove Services
+
+```bash
+docker compose down
+```
+
+This removes containers and networks but preserves named volumes by default. **Do not run `docker compose down -v` unless you have a backup and intentionally want to permanently delete the database and uploaded files.**
+
+## 5. Data and Backups
+
+Protect the following content in a default local deployment:
+
+| Content | Purpose |
+| --- | --- |
+| `postgres-data` volume | Users, workspaces, knowledge-base metadata, indexes, and related business data. |
+| `data-files` volume | Uploaded files and generated resources when local storage is used. |
+| `.env` | Database connection settings, keys, and other deployment values. |
+| `config/config.yaml` | Application configuration and operator customizations. |
+
+`docreader-tmp` primarily contains temporary document-parsing files and normally does not need to be backed up as business data.
+
+A complete backup covers the database, uploaded files, configuration, and keys. Backing up only the database without `SYSTEM_AES_KEY` can leave encrypted model credentials and other sensitive settings unrecoverable. Test restoration periodically in an isolated environment.
+
+## 6. Upgrade a Deployment
+
+1. Back up the database, uploaded files, `.env`, and customized configuration.
+2. Replace the package files in the existing deployment directory. Keep the same Compose project directory where possible so the original volumes are reused.
+3. Retain the existing keys, database name, and storage settings. Merge newly introduced settings into the current `.env`; do not overwrite it with a new example file.
+4. Build and start the new version:
+
+```bash
+docker compose up -d --build
+```
+
+5. Check container status, migration logs, login, model connectivity, and knowledge-base question answering.
+
+Do not attempt an upgrade by changing `DB_NAME`, switching to a different Compose project directory, or deleting volumes. These actions can prevent the new instance from locating the existing data.
+
+## 7. Security Recommendations
+
+- Use independent random values for every password and key. Do not use example values or distribute `.env` in plaintext.
+- For internet-facing deployments, place the web interface behind an HTTPS reverse proxy and access controls, and limit exposure of backend management endpoints.
+- PostgreSQL and Redis are not published to the host by default. Do not expose them to the internet for troubleshooting.
+- Disable public registration after initial account creation and use workspace membership and permissions to control access.
+- Review access permissions for model API keys, logs, and backup files regularly.
+
+## 8. Troubleshooting
+
+### A Port Is Already in Use
+
+Change `FRONTEND_PORT` or `APP_PORT` in `.env`, then run `docker compose up -d`.
+
+### The Interface Opens but Login Is Not Possible
+
+Confirm that an account has been registered; there is no default account. Then inspect the `app` logs and verify that `JWT_SECRET` has a stable, explicit value.
+
+### Documents Remain in Processing
+
+Inspect the `app` and `docreader` logs. Check embedding-model settings, model-service connectivity, document size, and available resources.
+
+### Question Answering Fails or Reports a Model Error
+
+Check the chat and embedding model names, Base URLs, API Keys, quotas, and network connectivity from the containers to the model services.
+
+### Configuration Changes Have No Effect
+
+Run `docker compose up -d` from the deployment root and confirm that you edited the `.env` file used by the active Compose project.
+
+### Existing Data Is Missing After an Upgrade
+
+Confirm that the services are still running in the original Compose project directory, that the original volumes are being reused, and that database and storage settings were not changed. Do not repeatedly delete volumes while troubleshooting.
