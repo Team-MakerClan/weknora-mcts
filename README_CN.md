@@ -320,6 +320,26 @@ docker compose up -d
 
 **当前默认开启，预设为 `assist`。** 即使配置中省略 `mcts.preset`，代码也会按 `assist` 展开。该默认值开启 MCTS、decider gate 和 Wiki 优先，但不会自动开启入库触发、周期巡检、INFER_EXPAND 或 Neo4j 镜像。新镜像已内置 decider 程序，权重首次启动自动下载；下载或加载失败时按 `bypass` 降级。
 
+#### OpenDecider-nano 粗筛如何工作
+
+- 输入：每个候选一条 pointwise 状态。`query` 取来源页标题加摘要，`relation` 取候选关系，`candidate` 取目标页标题、摘要以及最多两段、每段 300 字的证据文本；送入打分前 query 截断到 400 字、candidate 截断到 1200 字。状态渲染为 `query: … / relation: … / candidate: …`；当估算 token 数超过 `decider.max_state_tokens`（ASCII 每 4 字符按 1 token、每个非 ASCII 字符按 1 token）时，只截断 candidate 并追加 `…`。
+- 请求：按完全相同的 question 分组后发往随镜像内置的 sidecar `/v1/systemone/batch`，`model` 取配置值。问题类型为 `score`，档位为 `reject, weak, support, strong`（`gate.question_type=noul` 时为 `no/yes`）。若响应带非零 `output_tokens`，说明应答方不是预期的打分服务，整批直接判为失败。
+- 分数：sidecar 返回每个档位的概率。gate 校验该向量（无负数、NaN、Inf，和为 1 且误差不超过 1e-3），再按期望档位 `Σ i·p_i/(n−1)` 映射到 `[0,1]`，全程没有 sigmoid；只把 argmax 档位保留用于展示。
+- 分档：分数区间为左闭右开，`< 0.30` 为 `drop`，`[0.30, 0.55)` 为 `borderline`，`≥ 0.55` 为 `keep`。`bypass` 不是分数档位，而是“未做判断”：gate 关闭、sidecar 未就绪、中文候选被跳过、翻译失败、队列过载或协议错误时都会落到这里。
+- 直通：`keep` 且分数 `≥ 0.90`、`gate.direct_pass_enabled` 未关闭（默认开启）、审计熔断器未打开时，该边标记为 `judge_source=gate_direct` 与 `needs_audit=true`，跳过 LLM 终审调用；按 `gate.direct_pass_sample_ratio`（默认 0.10）抽中的部分仍会重判作为审计样本。
+- 中文候选：`lang=zh` 或汉字在非空白字符中占比超过 20% 即判定为中文。`zh_mode=translate`（默认）会先把 query 和 candidate 翻译成英文再打分，翻译失败则整对 bypass；`zh_mode=skip` 以 `zh_skip` 直接 bypass；`zh_mode=force` 原样送入中文，用于离线评估。
+- 影子模式：真实 `drop` 仍计入 drop 计数，但以 `borderline` 交给下游并带上 `shadow_drop=true`；同时禁用直通、冻结审计熔断器，保证每个候选都拿到 LLM 终审结果用于标定。
+- 不可用兜底：gate 关闭、sidecar 未就绪（启动、健康检查、探测失败）、电路打开或审计熔断器打开时，全部候选 bypass 并升级给 LLM 终审。仅某批 HTTP 失败、超时、结果数量不符或单条答案非法时，只降级该批或该条。bypass 与降级都不会丢弃候选；若终审也失败，该边分数记 0 且不写回。
+
+#### MCTS 如何给候选打分
+
+- 分数来源：粗筛只负责剔除明显负例，幸存候选由 LLM 终审给出 `[0,1]` 分数，这个分数才是落库的置信度。直通边复用粗筛分数。粗筛预算耗尽、未配置终审、终审 run 额度用尽，或返回的判定数量不足时，该边变为代理分数 `0.6 × gate 分数`（粗筛被 bypass 时用 `0.6 × 候选先验`），且永不可写；终审调用失败则标记为失败、分数记 0，同样不写回。
+- UCT：选择阶段最大化 `Q + 1.2 × sqrt(ln(N_parent) / N_child)`，其中 `Q = winSum / visits`；未访问子节点视为无穷大，叶子分数逐层回传到根。每次扩展最多取 `mcts.branching=6` 个候选、`mcts.max_depth=3` 层；单次运行受 `mcts.budget_seconds=20`、500 个候选和 50 个锚点的上限约束。
+- 叶子批量打分：某个节点展开出的候选会作为一批交给叶子打分器。适配器先按每 256 条状态分块跑粗筛，再把全部幸存者交给一次 `JudgeBatch`，内部按 `judge.batch_size=8` 分块、`judge.concurrency=2` 并发；某个粗筛分块失败则该块降级为 bypass，某个终审分块失败则这些边标记为失败。
+- 回传奖励：`0.55×judge + 0.20×structural + 0.15×evidence + 0.10×type prior − 0.20×redundancy − 0.10×degree`，并截断到 `[0,1]`。该值只用于引导搜索，不是落库置信度。
+- 落库状态按终审分数划分：`≥ 0.85` 为 `applied`，`[0.65, 0.85)` 为 `pending_review`，`[0.45, 0.65)` 为 `weak`，`< 0.45` 为 `rejected`。只有非代理且分数 `> 0` 的边会落库，分数为 0 的边不写入。
+- 写回：只有 `applied` 边会写进页面正文，且需 `mcts.write_content_block` 打开（默认打开）。写入前会比较 `content_block_sha`；若标记区内的内容已被人工修改，则跳过该页并把来源边标记为 `content_conflict`，不覆盖既有内容。`pending_review`、`weak`、`rejected` 只留在关系表。Neo4j 镜像开启时同样只镜像 `applied` 边。
+
 开关位于部署根目录的 `config/config.yaml`，Compose 会把该文件挂载到应用容器。请修改文件中已有的同名键，不要追加重复的 `wiki_first`、`mcts` 或 `decider` 顶级块。
 
 需要完整关闭时，将现有配置中的对应键改为：

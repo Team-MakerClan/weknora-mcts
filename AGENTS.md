@@ -35,7 +35,7 @@
 
 - `decider.enabled=false`：闸门完全不参与，所有候选 `band=bypass`。
 - `mcts.enabled=false`：不产生推断边；`gate/judge` 配置只在 `mcts.enabled` 与 `decider.enabled` 同时开启时才有意义。
-- `mcts.preset` 为空：不展开预设，逐项开关生效；`off` 与任何开启项并存会启动报错并列出冲突键，`shadow`/`assist`/`full` 会展开一组开关，显式单项值仍优先。
+- `mcts.preset` 为空：按 `assist` 展开（`DefaultMCTSPreset`），即开启 MCTS + decider gate + Wiki 优先；`off` 与任何开启项并存会启动报错并列出冲突键，`shadow`/`assist`/`full` 会展开一组开关，显式单项值仍优先。
 - `mcts.expand_enabled=false`：检索侧不展开 `INFER_EXPAND`。
 - `mcts.neo4j_mirror_enabled=false`：不向 Neo4j 镜像推断边；`mcts.mirror_expand_hops=1` 时镜像查询与旧版逐字一致，0 或 >3 启动报错。
 - `mcts.trigger_on_ingest=false`、`mcts.periodic_enabled=false`：不自动/定时跑推断；outbox worker 随 `mcts.enabled` 启停。
