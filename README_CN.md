@@ -475,7 +475,7 @@ docker compose up -d --build
 本分发版本是 [WeKnora](https://github.com/Tencent/WeKnora)（Copyright (C) 2026 Tencent）的修改版本，采用 MIT 许可证。
 
 - **项目代码**：MIT，见 [LICENSE](LICENSE)。
-- **本分发版本的修改**：Copyright (C) 2026 Team-MakerClan，见 [NOTICE](NOTICE)。
+- **本分发版本的修改**：Copyright (C) 2026 githuBlijingai，见 [NOTICE](NOTICE)。
 - **第三方组件**：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) 与 `licenses/` 目录。
 
 本分发版本与腾讯无隶属、背书或赞助关系。“WeKnora” 等名称与商标归各自权利人所有。

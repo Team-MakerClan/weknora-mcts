@@ -476,7 +476,7 @@ Confirm that the services are still running in the original Compose project dire
 This distribution is a modified version of [WeKnora](https://github.com/Tencent/WeKnora), Copyright (C) 2026 Tencent, and is licensed under the MIT License.
 
 - **Project code**: MIT, see [LICENSE](LICENSE).
-- **Modifications in this distribution**: Copyright (C) 2026 Team-MakerClan, see [NOTICE](NOTICE).
+- **Modifications in this distribution**: Copyright (C) 2026 githuBlijingai, see [NOTICE](NOTICE).
 - **Third-party components**: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) and the `licenses/` directory.
 
 This distribution is not affiliated with, endorsed by, or sponsored by Tencent. "WeKnora" and related marks belong to their respective owners.

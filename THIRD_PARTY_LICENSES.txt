@@ -10,7 +10,7 @@ below is reproduced verbatim.
 The open-source software included in this distribution may have been modified
 by Tencent ("Tencent Modifications"). All Tencent Modifications are
 Copyright (C) Tencent. This distribution is further modified by
-Team-MakerClan.
+githuBlijingai.
 
 --- begin verbatim third-party notices ---
 
