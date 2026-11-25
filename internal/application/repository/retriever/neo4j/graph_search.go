@@ -65,7 +65,7 @@ func (n *Neo4jRepository) SearchGraph(
 			MATCH (n:`+label+`)
 			WHERE n.name CONTAINS $query
 			WITH n ORDER BY CASE WHEN n.name = $query THEN 0 ELSE 1 END,
-				size(n.name), n.name, n.kg, elementId(n)
+				coalesce(n.mirror, false), size(n.name), n.name, n.kg, elementId(n)
 			LIMIT $probeLimit
 			RETURN `+graphSearchProjection("n")+` AS n`,
 			map[string]any{"query": query, "probeLimit": types.GraphSearchMaxSeeds + 1})
@@ -101,11 +101,13 @@ func (n *Neo4jRepository) SearchGraph(
 			MATCH (n:`+label+`) WHERE elementId(n) = $seeds[seed_index]
 			MATCH (n)-[r]-(m:`+label+`)
 			WHERE NOT elementId(m) IN $seeds[0..seed_index]
-			WITH n, r, m, seed_index ORDER BY seed_index, elementId(r)
+			WITH n, r, m, seed_index
+			ORDER BY seed_index, coalesce(r.inferred, false), elementId(r)
 			LIMIT $probeLimit
 			RETURN `+graphSearchProjection("n")+` AS n, `+graphSearchProjection("m")+` AS m,
 				elementId(r) AS id, elementId(startNode(r)) AS source_id,
-				elementId(endNode(r)) AS target_id, substring(type(r), 0, 129) AS type`,
+				elementId(endNode(r)) AS target_id, substring(type(r), 0, 129) AS type,
+				coalesce(r.inferred, false) AS inferred`,
 			map[string]any{"seeds": seedIDs, "probeLimit": types.GraphSearchMaxRows + 1})
 		if err != nil {
 			return nil, err
@@ -141,6 +143,11 @@ func (n *Neo4jRepository) SearchGraph(
 			if !seen[relation.SourceID] || !seen[relation.TargetID] {
 				return nil, fmt.Errorf("graph relationship has an unreturned endpoint")
 			}
+			inferred, _, err := neo4j.GetRecordValue[bool](rows.Record(), "inferred")
+			if err != nil {
+				return nil, fmt.Errorf("invalid graph relationship field inferred")
+			}
+			relation.Inferred = inferred
 			out.Graph.Relation = append(out.Graph.Relation, relation)
 		}
 		if err := rows.Err(); err != nil {

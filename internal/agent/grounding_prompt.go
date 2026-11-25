@@ -51,6 +51,14 @@ func formatGroundingGuidance(names []string) string {
 			"Directory entries are routing hints, not retrieved evidence; do not exhaust unrelated " +
 			"bases. Choose an available search or reader appropriate to the scope.\n")
 	}
+	if slices.Contains(names, tools.ToolWikiSearch) && slices.Contains(names, tools.ToolSearchKnowledge) {
+		b.WriteString("- Retrieval order: try wiki_search first, then read a promising page with " +
+			"wiki_read_page. When the wiki has no relevant page or clearly does not cover the question, " +
+			"use search_knowledge for chunks. Keep exact-term retrieval (identifiers, error codes, " +
+			"literal names) for last, after the wiki and chunk searches. A wiki page that covers the " +
+			"subject is evidence in its own right; do not repeat the same lookup against chunks just " +
+			"to confirm it.\n")
+	}
 	if slices.Contains(names, tools.ToolWebSearch) {
 		b.WriteString("- web_search is available: use it when relevant local evidence is missing, " +
 			"insufficient, or needs external/current verification. Prefer authoritative sources and " +

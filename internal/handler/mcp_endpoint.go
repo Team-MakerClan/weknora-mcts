@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -17,11 +18,18 @@ import (
 // MCPEndpointHandler manages the workspace's published MCP server endpoints.
 type MCPEndpointHandler struct {
 	svc interfaces.MCPEndpointService
+	cfg *config.Config
 }
 
 // NewMCPEndpointHandler creates the MCP endpoint management handler.
-func NewMCPEndpointHandler(svc interfaces.MCPEndpointService) *MCPEndpointHandler {
-	return &MCPEndpointHandler{svc: svc}
+func NewMCPEndpointHandler(svc interfaces.MCPEndpointService, cfg *config.Config) *MCPEndpointHandler {
+	return &MCPEndpointHandler{svc: svc, cfg: cfg}
+}
+
+// mergedSearchExposed mirrors the MCP server's registration switch so the
+// settings catalog never lists a tool that tools/list hides, or vice versa.
+func (h *MCPEndpointHandler) mergedSearchExposed() bool {
+	return h.cfg != nil && h.cfg.WikiFirst.IsMCPMergedTool()
 }
 
 type mcpEndpointRequest struct {
@@ -57,8 +65,8 @@ func (h *MCPEndpointHandler) ListToolCatalog(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"groups":        groups,
-			"tools":         types.MCPEndpointToolCatalog(),
-			"default_tools": types.DefaultMCPEndpointTools(),
+			"tools":         types.MCPEndpointToolCatalogFor(h.mergedSearchExposed()),
+			"default_tools": types.DefaultMCPEndpointToolsFor(h.mergedSearchExposed()),
 		},
 	})
 }
@@ -87,7 +95,7 @@ func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	tools := types.DefaultMCPEndpointTools()
+	tools := types.DefaultMCPEndpointToolsFor(h.mergedSearchExposed())
 	if req.Tools != nil {
 		tools = *req.Tools
 	}

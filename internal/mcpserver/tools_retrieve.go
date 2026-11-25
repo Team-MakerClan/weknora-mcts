@@ -8,6 +8,8 @@ import (
 	"unicode"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -18,6 +20,22 @@ const (
 	defaultChunkLimit   = 20
 	maxChunkLimit       = 100
 )
+
+// wikiFirstRetriever builds the wiki lane shared by `search` and the grep
+// suggestions. Applied inferred edges are attached only while the inference
+// layer is on, so disabled MCTS keeps the no-op fetcher.
+func (s *Server) wikiFirstRetriever(scopes []tools.WikiScope) *tools.WikiFirstRetriever {
+	retriever := tools.NewWikiFirstRetriever(
+		tools.WikiFirstPolicyFromConfig(s.cfg), s.wikiService, s.knowledgeService, scopes,
+	)
+	if s.cfg != nil && s.cfg.MCTS != nil && s.cfg.MCTS.Enabled && s.db != nil {
+		retriever.WithInferredEdgeFetcher(
+			tools.NewRepoInferredEdgeFetcher(repository.NewInferenceRepository(s.db)),
+		)
+	}
+	retriever.WithDecider(s.decider)
+	return retriever
+}
 
 // readOnlyEndpointAnnotations overrides mcp.NewTool's defaults. Those defaults
 // set destructiveHint and openWorldHint to true, so a read-only hint alone
@@ -36,6 +54,30 @@ func listKnowledgeBasesTool() mcp.Tool {
 		mcp.WithDescription("List the knowledge bases this endpoint can access, with their id, name, description "+
 			"and which retrieval modes (semantic, keyword, wiki) each supports. Call this first to learn what is in "+
 			"scope; other tools accept either the id or the exact name."),
+		readOnlyEndpointAnnotations(),
+	)
+}
+
+func searchTool() mcp.Tool {
+	return mcp.NewTool(types.MCPEndpointToolSearch,
+		mcp.WithDescription("Preferred retrieval entry point. Checks the generated wiki pages of the knowledge "+
+			"bases in scope first: when a page covers the question it is returned directly. Otherwise returns "+
+			"the most relevant chunk passages, with any weakly matching wiki pages listed separately as "+
+			"related_pages. Wiki entries are tagged source_type=wiki_page, chunk entries source_type=chunk; "+
+			"the two sets are ranked independently. Use mode and limit to steer the chunk fallback."),
+		mcp.WithString("query", mcp.Required(), mcp.Description("A natural-language question, topic, or the "+
+			"exact terms to match")),
+		mcp.WithString("mode", mcp.Description("hybrid (default), semantic, or keyword"),
+			mcp.Enum(tools.SearchModeHybrid, tools.SearchModeSemantic, tools.SearchModeKeyword)),
+		mcp.WithNumber("limit", mcp.Description("Maximum chunk passages to return, default 10, max 30; wiki "+
+			"pages are bounded separately by the server")),
+		mcp.WithArray("knowledge_base_ids", mcp.WithStringItems(),
+			mcp.Description("Optional knowledge base ids or names to restrict the search; defaults to every "+
+				"knowledge base in scope")),
+		mcp.WithArray("knowledge_ids",
+			mcp.MinItems(1), mcp.MaxItems(maxSearchKnowledgeDocuments), mcp.WithStringItems(mcp.MinLength(1)),
+			mcp.Description("Optional list of 1 to 100 document ids that restricts the chunk fallback before "+
+				"ranking. Wiki pages are selected by knowledge base.")),
 		readOnlyEndpointAnnotations(),
 	)
 }
@@ -186,16 +228,125 @@ func (s *Server) handleSearchKnowledge(ctx context.Context, req mcp.CallToolRequ
 		}
 	}
 	return s.runSearchKnowledgeWithFilter(ctx, targets, strings.TrimSpace(query),
-		req.GetString("mode", tools.SearchModeHybrid), req.GetInt("limit", 0), nil)
+		req.GetString("mode", tools.SearchModeHybrid), req.GetInt("limit", 0), nil,
+		s.rerankFor(ctx, ep))
+}
+
+// handleSearch is the merged, wiki-first retrieval entry. When the wiki lane
+// is enabled and a page strongly covers the question it returns that page and
+// skips the chunk search entirely; otherwise it runs the chunk search and
+// wraps the result with the fallback reason and any weak pages.
+func (s *Server) handleSearch(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ep, err := endpointFromContext(ctx)
+	if err != nil {
+		return mcp.NewToolResultError("unauthorized"), nil
+	}
+	query, err := req.RequireString("query")
+	query = strings.TrimSpace(query)
+	if err != nil || query == "" {
+		return mcp.NewToolResultError("query is required"), nil
+	}
+	selectors, err := optionalKnowledgeBaseSelectors(req)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	selected, err := s.selectKnowledgeBases(ctx, ep, selectors)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	chunkKBs := retrievableKnowledgeBases(selected)
+	wikiKBs := wikiKnowledgeBases(selected)
+	if len(chunkKBs) == 0 && len(wikiKBs) == 0 {
+		return mcp.NewToolResultError(
+			"none of the selected knowledge bases supports retrieval"), nil
+	}
+
+	// chunkFn is the chunk lane. A wiki-only scope answers with the fallback
+	// envelope (related pages or an empty result) instead of failing the call.
+	chunkFn := func(chunkCtx context.Context) (*types.ToolResult, error) {
+		if len(chunkKBs) == 0 {
+			return &types.ToolResult{Success: true, Data: map[string]interface{}{
+				"results": []interface{}{}, "count": 0, "display_type": "search_results",
+			}}, nil
+		}
+		targets := searchTargetsFor(chunkKBs)
+		if _, supplied := req.GetArguments()["knowledge_ids"]; supplied {
+			ids, err := req.RequireStringSlice("knowledge_ids")
+			if err != nil {
+				return nil, err
+			}
+			targets, err = s.documentSearchTargets(chunkCtx, chunkKBs, ids)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return s.runSearchKnowledgeResult(chunkCtx, targets, query,
+			req.GetString("mode", tools.SearchModeHybrid), req.GetInt("limit", 0), nil, s.rerankFor(ctx, ep))
+	}
+
+	var retriever *tools.WikiFirstRetriever
+	probed := false
+	var outcome tools.WikiFirstOutcome
+	var res *types.ToolResult
+	var execErr error
+	if s.mergedSearchEnabled() && len(wikiKBs) > 0 {
+		retriever = s.wikiFirstRetriever(wikiScopesFor(wikiKBs))
+		if retriever.RaceMode() {
+			outcome, probed, res, execErr = tools.RaceWikiFirst(ctx,
+				func(probeCtx context.Context) (tools.WikiFirstOutcome, bool) {
+					return retriever.Probe(probeCtx, query, knowledgeBaseIDs(selected))
+				},
+				chunkFn,
+			)
+			if probed && outcome.Lane == tools.WikiLaneWiki {
+				return toolResultFromAgentTool(retriever.RenderWikiLane(ctx, outcome), nil), nil
+			}
+		} else {
+			outcome, probed = retriever.Probe(ctx, query, knowledgeBaseIDs(selected))
+			if probed && outcome.Lane == tools.WikiLaneWiki {
+				return toolResultFromAgentTool(retriever.RenderWikiLane(ctx, outcome), nil), nil
+			}
+			res, execErr = chunkFn(ctx)
+		}
+	} else {
+		res, execErr = chunkFn(ctx)
+	}
+
+	if len(chunkKBs) == 0 && !probed {
+		return mcp.NewToolResultError(
+			"none of the selected knowledge bases has a chunk index; use wiki_search or wiki_read_page"), nil
+	}
+	if execErr != nil || res == nil || !res.Success {
+		return toolResultFromAgentTool(res, execErr), nil
+	}
+	if probed && retriever != nil {
+		res = retriever.RenderChunkFallback(ctx, outcome, res)
+	}
+	return toolResultFromAgentTool(res, nil), nil
 }
 
 // runSearchKnowledgeWithFilter executes the shared search_knowledge agent tool for
-// both the search_knowledge and grep_chunks endpoint tools.
+// both the search_knowledge and grep_chunks endpoint tools. grep_chunks passes a
+// nil reranker because its contract is literal text matching, where reranking
+// would reorder without improving the match and the threshold could drop valid
+// grep hits.
 func (s *Server) runSearchKnowledgeWithFilter(
 	ctx context.Context, targets types.SearchTargets, query, mode string, limit int, pattern *regexp.Regexp,
+	rerankModel rerank.Reranker,
 ) (*mcp.CallToolResult, error) {
+	res, err := s.runSearchKnowledgeResult(ctx, targets, query, mode, limit, pattern, rerankModel)
+	return toolResultFromAgentTool(res, err), nil
+}
+
+// runSearchKnowledgeResult is the underlying agent-tool invocation; callers
+// that need to post-process Data (grep suggestions, wiki fallback wrapping)
+// use it directly.
+func (s *Server) runSearchKnowledgeResult(
+	ctx context.Context, targets types.SearchTargets, query, mode string, limit int, pattern *regexp.Regexp,
+	rerankModel rerank.Reranker,
+) (*types.ToolResult, error) {
 	tool := tools.NewSearchKnowledgeTool(
-		s.kbService, s.knowledgeService, s.chunkService, targets, nil, s.cfg,
+		s.kbService, s.knowledgeService, s.chunkService, targets, rerankModel, s.cfg,
 	)
 	if pattern != nil {
 		tool.WithPatternFilter(pattern)
@@ -209,8 +360,7 @@ func (s *Server) runSearchKnowledgeWithFilter(
 		callArgs["limit"] = limit
 	}
 	args, _ := json.Marshal(callArgs)
-	res, execErr := tool.Execute(ctx, args)
-	return toolResultFromAgentTool(res, execErr), nil
+	return tool.Execute(ctx, args)
 }
 
 func (s *Server) handleGrepChunks(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -226,11 +376,11 @@ func (s *Server) handleGrepChunks(ctx context.Context, req mcp.CallToolRequest) 
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	kbs, err := s.selectKnowledgeBases(ctx, ep, selectors)
+	selected, err := s.selectKnowledgeBases(ctx, ep, selectors)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	kbs = retrievableKnowledgeBases(kbs)
+	kbs := retrievableKnowledgeBases(selected)
 	if len(kbs) == 0 {
 		return mcp.NewToolResultError(
 			"none of the selected knowledge bases has a chunk index (vector or keyword)"), nil
@@ -240,9 +390,26 @@ func (s *Server) handleGrepChunks(ctx context.Context, req mcp.CallToolRequest) 
 		return mcp.NewToolResultError("the pattern contains no literal text to look up; include at least one " +
 			"word, identifier or phrase (for example \"timeout|deadline\" instead of \"^\\d+$\")"), nil
 	}
-	return s.runSearchKnowledgeWithFilter(
-		ctx, searchTargetsFor(kbs), terms, tools.SearchModeKeyword, req.GetInt("limit", 0), pattern,
+	res, execErr := s.runSearchKnowledgeResult(
+		ctx, searchTargetsFor(kbs), terms, tools.SearchModeKeyword, req.GetInt("limit", 0), pattern, nil,
 	)
+	if execErr != nil || res == nil || !res.Success {
+		return toolResultFromAgentTool(res, execErr), nil
+	}
+	// Wiki suggestions are advisory: they never change the matched chunks or
+	// the hit count, and a probe failure is invisible to the caller.
+	if s.grepWikiSuggestionsEnabled() {
+		if wikiKBs := wikiKnowledgeBases(selected); len(wikiKBs) > 0 {
+			retriever := s.wikiFirstRetriever(wikiScopesFor(wikiKBs))
+			if outcome, used := retriever.Probe(ctx, terms, knowledgeBaseIDs(wikiKBs)); used && len(outcome.Pages) > 0 {
+				if res.Data == nil {
+					res.Data = map[string]interface{}{}
+				}
+				res.Data["related_wiki_pages"] = tools.WikiRelatedPages(outcome.Pages)
+			}
+		}
+	}
+	return toolResultFromAgentTool(res, nil), nil
 }
 
 var grepEscapeRE = regexp.MustCompile(`\\[A-Za-z]`)

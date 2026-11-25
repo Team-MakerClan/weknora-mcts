@@ -228,6 +228,7 @@ func (s *sessionService) KnowledgeQA(
 			Add(types.MEMORY_RECALL).
 			Add(types.QUERY_UNDERSTAND).
 			Add(types.CHUNK_SEARCH_PARALLEL).
+			Add(types.INFER_EXPAND).
 			Add(types.CHUNK_RERANK).
 			AddIf(webSearchEnabled, types.WEB_FETCH).
 			Add(types.CHUNK_MERGE).

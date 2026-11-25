@@ -57,7 +57,11 @@ var searchKnowledgeTool = BaseTool{
 		"read the text around a chunk, and read_document(id=doc://N) to read a " +
 		"document from its start. Retrieval " +
 		"matches chunk text; the relevance model also " +
-		"sees the document title. To find a document by its title or file name use list_documents(keyword=...).",
+		"sees the document title. To find a document by its title or file name use list_documents(keyword=...). " +
+		"Results marked source_type=wiki_page are wiki pages, not chunks: read one with " +
+		"wiki_read_page(page_slug) and use wiki_index for a directory overview. " +
+		"When the question names a concept, person or product, check the wiki first: a wiki page " +
+		"that covers it answers more directly than a chunk.",
 	schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -122,6 +126,16 @@ type SearchKnowledgeTool struct {
 	// contextImages attaches the images of results found by an image's own
 	// vector, for a model that can see them; see WithContextImages.
 	contextImages bool
+	// wikiFirst, when set, probes the wiki lane before the chunk search and
+	// either answers from the wiki or wraps the chunk output. See WithWikiFirst.
+	wikiFirst *WikiFirstRetriever
+}
+
+// WithWikiFirst mounts the wiki-first scheduler (design doc section 6).
+// Without it Execute behaves exactly as before.
+func (t *SearchKnowledgeTool) WithWikiFirst(retriever *WikiFirstRetriever) *SearchKnowledgeTool {
+	t.wikiFirst = retriever
+	return t
 }
 
 // WithContextImages attaches to the result the images of the results that
@@ -227,6 +241,57 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 		}, fmt.Errorf("no search targets available")
 	}
 
+	// Wiki-first probe. probe_first answers from a strong wiki hit before
+	// touching the chunk index; race runs both lanes concurrently and keeps
+	// the wiki answer only when the probe is strong. A non-strong outcome is
+	// recorded and the chunk result is wrapped on the way out.
+	if t.wikiFirst != nil && t.wikiFirst.policy.Enabled {
+		if t.wikiFirst.RaceMode() {
+			outcome, used, chunkResult, chunkErr := RaceWikiFirst(ctx,
+				func(probeCtx context.Context) (WikiFirstOutcome, bool) {
+					return t.wikiFirst.Probe(probeCtx, query, input.KnowledgeBaseIDs)
+				},
+				func(chunkCtx context.Context) (*types.ToolResult, error) {
+					return t.chunkSearch(chunkCtx, query, mode, limit, searchTargets)
+				},
+			)
+			if used && outcome.Lane == WikiLaneWiki {
+				return t.wikiFirst.RenderWikiLane(ctx, outcome), nil
+			}
+			if chunkErr != nil || chunkResult == nil {
+				return chunkResult, chunkErr
+			}
+			if used {
+				chunkResult = t.wikiFirst.RenderChunkFallback(ctx, outcome, chunkResult)
+			}
+			return chunkResult, nil
+		}
+		// Only an explicit KB restriction narrows the probe; otherwise every
+		// wiki scope in the turn is eligible, including wiki-only bases that
+		// have no chunk target.
+		outcome, used := t.wikiFirst.Probe(ctx, query, input.KnowledgeBaseIDs)
+		if used && outcome.Lane == WikiLaneWiki {
+			return t.wikiFirst.RenderWikiLane(ctx, outcome), nil
+		}
+		result, err := t.chunkSearch(ctx, query, mode, limit, searchTargets)
+		if err != nil {
+			return result, err
+		}
+		if used {
+			result = t.wikiFirst.RenderChunkFallback(ctx, outcome, result)
+		}
+		return result, nil
+	}
+
+	return t.chunkSearch(ctx, query, mode, limit, searchTargets)
+}
+
+// chunkSearch runs the chunk retrieval pipeline and renders its result. It
+// does not wrap the output in the wiki fallback envelope: the caller decides
+// which lane answers.
+func (t *SearchKnowledgeTool) chunkSearch(
+	ctx context.Context, query, mode string, limit int, searchTargets types.SearchTargets,
+) (*types.ToolResult, error) {
 	kbIDs := searchTargets.GetAllKnowledgeBaseIDs()
 	kbList, err := t.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, kbIDs)
 	if err != nil {
@@ -345,6 +410,48 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 		result.Output = emptySearchStatement(query, result.Data, len(kbIDs))
 	}
 	return result, nil
+}
+
+// RaceWikiFirst runs the wiki probe and the chunk search concurrently. The
+// chunk search gets a derived context so a strong wiki hit cancels it at once;
+// its buffered result channel keeps the losing goroutine from blocking on
+// send. Each lane renders only when it wins and the two lanes never merge, so
+// the output budget is spent once and de-duplication stays per lane.
+func RaceWikiFirst(
+	ctx context.Context,
+	probe func(context.Context) (WikiFirstOutcome, bool),
+	chunk func(context.Context) (*types.ToolResult, error),
+) (WikiFirstOutcome, bool, *types.ToolResult, error) {
+	type chunkResult struct {
+		result *types.ToolResult
+		err    error
+	}
+	chunkCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan chunkResult, 1)
+	go func() {
+		defer RecoverGoroutine(ctx, "wiki first race chunk search", func() {
+			done <- chunkResult{
+				result: &types.ToolResult{Success: false, Error: errSearchPanicked.Error()},
+				err:    errSearchPanicked,
+			}
+		})
+		result, err := chunk(chunkCtx)
+		done <- chunkResult{result: result, err: err}
+	}()
+
+	outcome, used := probe(ctx)
+	if used && outcome.Lane == WikiLaneWiki {
+		// The chunk lane is already cancelled by the deferred cancel; its
+		// result is discarded on purpose.
+		return outcome, true, nil, nil
+	}
+	select {
+	case res := <-done:
+		return outcome, used, res.result, res.err
+	case <-ctx.Done():
+		return outcome, used, &types.ToolResult{Success: false, Error: ctx.Err().Error()}, ctx.Err()
+	}
 }
 
 // splitKeptOutsideTopK separates the results kept outside the rerank top-k
@@ -1109,6 +1216,7 @@ func (t *SearchKnowledgeTool) formatOutput(
 		fmt.Fprintf(&ob, "</%s>\n", tag)
 
 		row := map[string]interface{}{
+			"source_type":         "chunk",
 			"result_index":        i + 1,
 			"content":             result.Content,
 			"chunk_type":          result.ChunkType,

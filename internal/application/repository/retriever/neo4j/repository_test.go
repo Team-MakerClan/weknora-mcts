@@ -21,11 +21,11 @@ func TestGraphSearchCypherBoundsAndOrders(t *testing.T) {
 	for _, want := range []string{
 		"EXISTS { (n)--() }",
 		"CASE WHEN n.name IN $nodes THEN 0 ELSE 1 END AS seed_rank",
-		"ORDER BY seed_rank, name_len, name",
+		"ORDER BY seed_rank, coalesce(n.mirror, false), name_len, name",
 		"WITH collect(n) AS seeds",
 		"UNWIND range(0, size(seeds) - 1) AS seed_index",
 		"WHERE NOT m IN earlier_seeds",
-		"ORDER BY seed_index, elementId(r)",
+		"ORDER BY seed_index, coalesce(r.inferred, false), elementId(r)",
 		"LIMIT $maxSeedNodes",
 		"LIMIT $maxRows",
 	} {

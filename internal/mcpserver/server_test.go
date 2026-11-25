@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
@@ -42,9 +43,16 @@ func newTestEngine(t *testing.T, ep *types.MCPEndpoint) *gin.Engine {
 
 func newTestEngineWithRepo(t *testing.T, ep *types.MCPEndpoint) (*gin.Engine, *recordingEndpointRepo) {
 	t.Helper()
+	return newTestEngineWithConfig(t, ep, nil)
+}
+
+func newTestEngineWithConfig(
+	t *testing.T, ep *types.MCPEndpoint, cfg *config.Config,
+) (*gin.Engine, *recordingEndpointRepo) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	repo := &recordingEndpointRepo{touched: make(chan string, 8)}
-	srv := NewServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, repo, nil, nil, nil, nil, nil, nil)
+	srv := NewServer(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, repo, nil, cfg, nil, nil, nil, nil, nil)
 	r := gin.New()
 	inject := func(c *gin.Context) {
 		if ep != nil {
@@ -124,12 +132,15 @@ func TestToolsListEmptyWithoutEndpoint(t *testing.T) {
 }
 
 func TestCatalogMatchesSettingsCatalog(t *testing.T) {
+	catalog := types.MCPEndpointToolCatalogFor(true)
 	all := types.StringArray{}
-	for _, def := range types.MCPEndpointToolCatalog() {
+	for _, def := range catalog {
 		all = append(all, def.Name)
 	}
 	ep := &types.MCPEndpoint{ID: "ep-1", TenantID: 1, Enabled: true, Tools: all}
-	r := newTestEngine(t, ep)
+	r, _ := newTestEngineWithConfig(t, ep, &config.Config{
+		WikiFirst: &config.WikiFirstConfig{Enabled: true},
+	})
 	names := toolNames(t, rpc(t, r, "tools/list", map[string]any{}))
 	if len(names) != len(all) {
 		t.Fatalf("server exposes %d tools, catalog has %d: %v", len(names), len(all), names)
@@ -142,6 +153,62 @@ func TestCatalogMatchesSettingsCatalog(t *testing.T) {
 		if names[i] != want[i] {
 			t.Fatalf("tool mismatch at %d: %q vs %q", i, names[i], want[i])
 		}
+	}
+}
+
+// TestMergedSearchVisibilityFollowsWikiFirst pins catalog and tools/list to
+// the same wiki_first switch: the endpoint allowlist includes `search` in
+// every case, so any difference must come from the feature toggle.
+func TestMergedSearchVisibilityFollowsWikiFirst(t *testing.T) {
+	all := types.StringArray{}
+	for _, def := range types.MCPEndpointToolCatalogFor(true) {
+		all = append(all, def.Name)
+	}
+	cases := []struct {
+		name       string
+		cfg        *config.Config
+		wantSearch bool
+	}{
+		{name: "nil config", cfg: nil, wantSearch: false},
+		{name: "disabled", cfg: &config.Config{
+			WikiFirst: &config.WikiFirstConfig{Enabled: false},
+		}, wantSearch: false},
+		{name: "enabled", cfg: &config.Config{
+			WikiFirst: &config.WikiFirstConfig{Enabled: true},
+		}, wantSearch: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ep := &types.MCPEndpoint{ID: "ep-1", TenantID: 1, Enabled: true, Tools: all}
+			r, _ := newTestEngineWithConfig(t, ep, tc.cfg)
+			names := toolNames(t, rpc(t, r, "tools/list", map[string]any{}))
+
+			gotSearch := false
+			for _, name := range names {
+				if name == types.MCPEndpointToolSearch {
+					gotSearch = true
+				}
+			}
+			if gotSearch != tc.wantSearch {
+				t.Fatalf("search visible = %t, want %t (tools %v)", gotSearch, tc.wantSearch, names)
+			}
+
+			catalog := types.MCPEndpointToolCatalogFor(tc.wantSearch)
+			want := make([]string, 0, len(catalog))
+			for _, def := range catalog {
+				want = append(want, def.Name)
+			}
+			sort.Strings(want)
+			sort.Strings(names)
+			if len(names) != len(want) {
+				t.Fatalf("tools/list has %d entries, catalog %d: %v vs %v", len(names), len(want), names, want)
+			}
+			for i := range want {
+				if names[i] != want[i] {
+					t.Fatalf("tool mismatch at %d: %q vs %q", i, names[i], want[i])
+				}
+			}
+		})
 	}
 }
 

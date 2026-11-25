@@ -95,7 +95,7 @@ func TestAddGraphPreservesTransactionFailures(t *testing.T) {
 				t.Run(failure.name+"/"+name+"/"+phase, func(t *testing.T) {
 					tx := &graphWriteTransaction{failStatement: statement, failOnConsume: consume, failure: failure.err}
 					session := &graphWriteSession{tx: tx}
-					repo := NewNeo4jRepository(&graphWriteDriver{session: session})
+					repo := NewNeo4jRepository(&graphWriteDriver{session: session}, nil)
 					err := repo.AddGraph(context.Background(), types.NameSpace{KnowledgeBase: "kb", Knowledge: "doc"},
 						[]*types.GraphData{{}, {}},
 					)
@@ -125,7 +125,7 @@ func TestAddGraphPreservesTransactionFailures(t *testing.T) {
 func TestAddGraphConsumesBothWriteResults(t *testing.T) {
 	tx := &graphWriteTransaction{}
 	session := &graphWriteSession{tx: tx}
-	repo := NewNeo4jRepository(&graphWriteDriver{session: session})
+	repo := NewNeo4jRepository(&graphWriteDriver{session: session}, nil)
 	require.NoError(t, repo.AddGraph(context.Background(), types.NameSpace{}, []*types.GraphData{{}}))
 	assert.Equal(t, 2, tx.calls)
 	assert.Equal(t, 2, tx.consumed)

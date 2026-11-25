@@ -51,15 +51,21 @@ type Server struct {
 	agentService     interfaces.CustomAgentService
 	kbShareService   interfaces.KBShareService
 	tenantService    interfaces.TenantService
+	modelService     interfaces.ModelService
 	resourceCatalog  interfaces.ResourceCatalog
 	fileService      interfaces.FileService
 	storageResolver  interfaces.StorageBackendResolver
-	endpointRepo     interfaces.MCPEndpointRepository
-	db               *gorm.DB
-	cfg              *config.Config
+	// decider backs wiki_first.decider_verify on the MCP wiki lane. Nil keeps
+	// the pre-change behaviour.
+	decider      interfaces.KnowledgeDecider
+	endpointRepo interfaces.MCPEndpointRepository
+	db           *gorm.DB
+	cfg          *config.Config
 
 	limiter   *ratelimit.Limiter
 	lastTouch sync.Map // endpoint id -> time.Time of the last last_used_at write
+
+	rerankModels *rerankModelCache
 
 	mcp     *server.MCPServer
 	handler http.Handler
@@ -76,6 +82,7 @@ func NewServer(
 	agentService interfaces.CustomAgentService,
 	kbShareService interfaces.KBShareService,
 	tenantService interfaces.TenantService,
+	modelService interfaces.ModelService,
 	endpointRepo interfaces.MCPEndpointRepository,
 	db *gorm.DB,
 	cfg *config.Config,
@@ -83,6 +90,7 @@ func NewServer(
 	resourceCatalog interfaces.ResourceCatalog,
 	fileService interfaces.FileService,
 	storageResolver interfaces.StorageBackendResolver,
+	decider interfaces.KnowledgeDecider,
 ) *Server {
 	s := &Server{
 		kbService:        kbService,
@@ -94,13 +102,16 @@ func NewServer(
 		agentService:     agentService,
 		kbShareService:   kbShareService,
 		tenantService:    tenantService,
+		modelService:     modelService,
 		endpointRepo:     endpointRepo,
 		db:               db,
 		cfg:              cfg,
 		resourceCatalog:  resourceCatalog,
 		fileService:      fileService,
 		storageResolver:  storageResolver,
+		decider:          decider,
 		limiter:          ratelimit.New(redisClient, rateLimitKeyPrefix, time.Minute, ""),
+		rerankModels:     newRerankModelCache(),
 	}
 	// The local fallback map only grows without periodic eviction; the server
 	// lives for the whole process so the cleanup goroutine never stops.
@@ -112,7 +123,7 @@ func NewServer(
 		server.WithRecovery(),
 		server.WithToolFilter(s.filterTools),
 		server.WithToolHandlerMiddleware(s.guardTool),
-		server.WithInstructions(serverInstructions),
+		server.WithInstructions(s.instructions()),
 	)
 	s.mcp.AddTools(s.toolCatalog()...)
 	s.handler = server.NewStreamableHTTPServer(
@@ -128,11 +139,35 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-const serverInstructions = "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope, " +
-	"then use search_knowledge for semantic questions, grep_chunks for exact keywords, read_document to read " +
-	"a whole document, and ask to get a synthesized answer with citations. Wiki tools browse the generated " +
-	"wiki when a knowledge base has one. Write tools (add/update/delete_document) exist only on endpoints " +
-	"that enabled them."
+// instructions describes the retrieval order. The merged `search` entry is
+// only recommended while wiki_first exposes it.
+func (s *Server) instructions() string {
+	const tail = "Use wiki_search and wiki_read_page to browse the wiki directly, " +
+		"search_knowledge for semantic chunk retrieval, grep_chunks for exact keywords, read_document to read a " +
+		"whole document, and ask to get a synthesized answer with citations. Scope wiki before chunks, and keep " +
+		"exact-term matching last. Write tools (add/update/delete_document) exist only on endpoints that enabled them."
+	if s.mergedSearchEnabled() {
+		return "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope. " +
+			"For a question, call search first: it looks at generated wiki pages before chunk passages and is the " +
+			"preferred single entry point. " + tail
+	}
+	return "WeKnora knowledge workspace. Start with list_knowledge_bases to see what is in scope. " +
+		"For a question, call search_knowledge for chunk passages or wiki_search for generated wiki pages. " + tail
+}
+
+// mergedSearchEnabled reports whether the merged `search` entry is exposed.
+// With it false the tool is not registered at all, so it is absent from both
+// tools/list and the endpoint catalog.
+func (s *Server) mergedSearchEnabled() bool {
+	return s.cfg != nil && s.cfg.WikiFirst.IsMCPMergedTool()
+}
+
+// grepWikiSuggestionsEnabled reports whether grep_chunks appends related wiki
+// pages to its structured content.
+func (s *Server) grepWikiSuggestionsEnabled() bool {
+	return s.cfg != nil && s.cfg.WikiFirst.IsMCPEnabled() &&
+		s.cfg.WikiFirst.GrepWikiSuggestionsOrDefault()
+}
 
 // endpointFromContext returns the endpoint authenticated for this call.
 func endpointFromContext(ctx context.Context) (*types.MCPEndpoint, error) {
@@ -203,10 +238,17 @@ func (s *Server) touchLastUsed(ctx context.Context, endpointID string) {
 }
 
 // toolCatalog lists every tool with its handler. Order matches the settings
-// catalog so tools/list is stable.
+// catalog so tools/list is stable. `search` is only registered while
+// wiki_first exposes the merged entry, which keeps tools/list, tools/call and
+// the endpoint catalog on the same switch.
 func (s *Server) toolCatalog() []server.ServerTool {
-	return []server.ServerTool{
+	tools := []server.ServerTool{
 		{Tool: listKnowledgeBasesTool(), Handler: s.handleListKnowledgeBases},
+	}
+	if s.mergedSearchEnabled() {
+		tools = append(tools, server.ServerTool{Tool: searchTool(), Handler: s.handleSearch})
+	}
+	return append(tools, []server.ServerTool{
 		{Tool: searchKnowledgeTool(), Handler: s.handleSearchKnowledge},
 		{Tool: grepChunksTool(), Handler: s.handleGrepChunks},
 		{Tool: listDocumentsTool(), Handler: s.handleListDocuments},
@@ -218,7 +260,7 @@ func (s *Server) toolCatalog() []server.ServerTool {
 		{Tool: addDocumentTool(), Handler: s.handleAddDocument},
 		{Tool: updateDocumentTool(), Handler: s.handleUpdateDocument},
 		{Tool: deleteDocumentTool(), Handler: s.handleDeleteDocument},
-	}
+	}...)
 }
 
 // toolResultFromAgentTool converts an agent tool result into an MCP result.

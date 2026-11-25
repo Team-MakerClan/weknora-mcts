@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -15,6 +16,14 @@ import (
 type Neo4jRepository struct {
 	driver     neo4j.Driver
 	nodePrefix string
+	searchOpts graphSearchOptions
+}
+
+// graphSearchOptions carries the read-side mirror tuning resolved from config.
+// The zero value means "historical behaviour": one hop, so an unwired
+// repository keeps today's query exactly.
+type graphSearchOptions struct {
+	expandHops int
 }
 
 const (
@@ -27,9 +36,15 @@ const (
 	graphSearchMaxRows = 2000
 )
 
-// NewNeo4jRepository creates a new Neo4j repository
-func NewNeo4jRepository(driver neo4j.Driver) interfaces.RetrieveGraphRepository {
-	return &Neo4jRepository{driver: driver, nodePrefix: "ENTITY"}
+// NewNeo4jRepository creates a new Neo4j repository. cfg only supplies the
+// read-side mirror tuning; nil keeps the historical single-hop, native-first
+// query so existing callers and tests are unaffected.
+func NewNeo4jRepository(driver neo4j.Driver, cfg *config.Config) interfaces.RetrieveGraphRepository {
+	repo := &Neo4jRepository{driver: driver, nodePrefix: "ENTITY", searchOpts: graphSearchOptions{expandHops: 1}}
+	if cfg != nil && cfg.MCTS != nil {
+		repo.searchOpts.expandHops = cfg.MCTS.MirrorExpandHopsOr()
+	}
+	return repo
 }
 
 // _remove_hyphen removes hyphens from a string
@@ -198,6 +213,10 @@ func (n *Neo4jRepository) SearchNode(
 	defer session.Close(ctx)
 
 	result, err := session.ExecuteRead(ctx, func(tx neo4j.ManagedTransaction) (interface{}, error) {
+		opts := n.searchOpts
+		if opts.expandHops < 1 {
+			opts.expandHops = 1
+		}
 		query, params := graphSearchCypher(n.Label(namespace), nodes)
 		result, err := tx.Run(ctx, query, params)
 		if err != nil {
@@ -207,6 +226,21 @@ func (n *Neo4jRepository) SearchNode(
 		graphData, err := decodeGraphSearchResult(ctx, result)
 		if err != nil {
 			return nil, err
+		}
+		// Hops beyond the first are a separate, opt-in query: when the switch is
+		// off (default) the statement above is the only one that runs, so the
+		// historical behaviour and query text are preserved verbatim.
+		if remaining := graphSearchMaxRows - len(graphData.Relation); opts.expandHops > 1 && remaining > 0 {
+			hopQuery, hopParams := mirrorHopCypher(n.Label(namespace), opts.expandHops, nodes, remaining)
+			hopResult, err := tx.Run(ctx, hopQuery, hopParams)
+			if err != nil {
+				return nil, fmt.Errorf("failed to run query: %v", err)
+			}
+			extra, err := decodeGraphSearchResult(ctx, hopResult)
+			if err != nil {
+				return nil, err
+			}
+			graphData = mergeGraphSearch(graphData, extra)
 		}
 		// Make truncation visible. A silent cap reads as "the graph has no more
 		// matches" when in fact candidates were dropped.
@@ -278,9 +312,11 @@ func decodeGraphSearchResult(ctx context.Context, result neo4j.Result) (*types.G
 		}
 		if !relationSeen[r.ElementId] {
 			relationSeen[r.ElementId] = true
+			inferred, _ := r.Props["inferred"].(bool)
 			graph.Relation = append(graph.Relation, &types.GraphRelation{
 				Node1: nodeSeen[source.ElementId].Name, Node2: nodeSeen[target.ElementId].Name, Type: r.Type,
 				ID: r.ElementId, SourceID: source.ElementId, TargetID: target.ElementId,
+				Inferred: inferred,
 			})
 		}
 	}
@@ -328,6 +364,10 @@ func decodeGraphNode(node neo4j.Node) (*types.GraphNode, error) {
 //   - The seed order is carried into the row LIMIT, so a truncated result keeps the
 //     neighbourhoods of the highest-ranked seeds rather than an arbitrary
 //     subset of the rows.
+//   - Native extraction nodes outrank inferred mirror nodes on an otherwise
+//     equal seed, and native relations fill the row budget before mirrored
+//     ones. Inferred edges therefore cannot push extracted evidence out of the
+//     result; no separate quota is needed.
 //
 // Each edge is expanded only from its earliest seed, so duplicate endpoint
 // matches cannot consume the row cap. Only the bounded seed list is collected;
@@ -341,7 +381,7 @@ func graphSearchCypher(labelExpr string, nodes []string) (string, map[string]int
 		     CASE WHEN n.name IN $nodes THEN 0 ELSE 1 END AS seed_rank,
 		     size(n.name) AS name_len,
 		     n.name AS name
-		ORDER BY seed_rank, name_len, name, n.kg, elementId(n)
+		ORDER BY seed_rank, coalesce(n.mirror, false), name_len, name, n.kg, elementId(n)
 		LIMIT $maxSeedNodes
 		WITH collect(n) AS seeds
 		UNWIND range(0, size(seeds) - 1) AS seed_index
@@ -349,7 +389,7 @@ func graphSearchCypher(labelExpr string, nodes []string) (string, map[string]int
 		MATCH (n)-[r]-(m:` + labelExpr + `)
 		WHERE NOT m IN earlier_seeds
 		WITH n, r, m, seed_index
-		ORDER BY seed_index, elementId(r)
+		ORDER BY seed_index, coalesce(r.inferred, false), elementId(r)
 		LIMIT $maxRows
 		RETURN n, r, m
 	`
@@ -359,6 +399,87 @@ func graphSearchCypher(labelExpr string, nodes []string) (string, map[string]int
 		"maxRows":      graphSearchMaxRows,
 	}
 	return query, params
+}
+
+// mirrorHopCypher expands mirror seeds past the single hop the base query
+// already covers. Both the intermediate nodes and the relationships are
+// constrained to the mirror layer (mirror nodes, inferred edges only), so the
+// walk can never enter the extracted layer. That matters because the two layers
+// share the KB label and there are no bridge edges: without the constraint a
+// multi-hop match could silently invent one.
+//
+// The hop range is interpolated from a validated 1..3 integer (Cypher does not
+// accept parameters in variable-length bounds) after the caller has already
+// required hops >= 2.
+func mirrorHopCypher(
+	labelExpr string, hops int, nodes []string, remaining int,
+) (string, map[string]interface{}) {
+	if hops < 2 {
+		hops = 2
+	}
+	if hops > 3 {
+		hops = 3
+	}
+	query := fmt.Sprintf(`
+		MATCH (n:%s)
+		WHERE ANY(nodeText IN $nodes WHERE n.name CONTAINS nodeText)
+		  AND EXISTS { (n)--() }
+		  AND coalesce(n.mirror, false)
+		WITH n
+		ORDER BY CASE WHEN n.name IN $nodes THEN 0 ELSE 1 END, size(n.name), n.name, n.kg, elementId(n)
+		LIMIT $maxSeedNodes
+		WITH collect(n) AS seeds
+		UNWIND seeds AS seed
+		MATCH p = (seed)-[rels*2..%d]-(m:%s)
+		WHERE ALL(rel IN rels WHERE coalesce(rel.inferred, false))
+		  AND ALL(x IN nodes(p)[1..-1] WHERE coalesce(x.mirror, false))
+		  AND coalesce(m.mirror, false)
+		UNWIND relationships(p) AS r
+		WITH DISTINCT startNode(r) AS n, r, endNode(r) AS m
+		ORDER BY coalesce(r.confidence, 0.0) DESC, elementId(r)
+		LIMIT $maxRows
+		RETURN n, r, m
+	`, labelExpr, hops, labelExpr)
+	return query, map[string]interface{}{
+		"nodes":        nodes,
+		"maxSeedNodes": graphSearchMaxSeedNodes,
+		"maxRows":      remaining,
+	}
+}
+
+// mergeGraphSearch appends the extra-hop neighbourhood to the base result. Both
+// sides are already decoded and validated, so this only removes node/relation
+// duplicates while keeping the base (seed-priority) order first.
+func mergeGraphSearch(base, extra *types.GraphData) *types.GraphData {
+	if base == nil {
+		return extra
+	}
+	if extra == nil {
+		return base
+	}
+	nodeSeen := make(map[string]bool, len(base.Node))
+	for _, node := range base.Node {
+		nodeSeen[node.ID] = true
+	}
+	for _, node := range extra.Node {
+		if node == nil || nodeSeen[node.ID] {
+			continue
+		}
+		nodeSeen[node.ID] = true
+		base.Node = append(base.Node, node)
+	}
+	relationSeen := make(map[string]bool, len(base.Relation))
+	for _, relation := range base.Relation {
+		relationSeen[relation.ID] = true
+	}
+	for _, relation := range extra.Relation {
+		if relation == nil || relationSeen[relation.ID] {
+			continue
+		}
+		relationSeen[relation.ID] = true
+		base.Relation = append(base.Relation, relation)
+	}
+	return base
 }
 
 func listI2listS(list []any) []string {

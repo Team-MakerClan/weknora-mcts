@@ -100,22 +100,24 @@ func knowledgeBaseScopesForPrompt(config *types.AgentConfig) ([]string, map[stri
 
 // agentService implements agent-related business logic
 type agentService struct {
-	browserSkill          *browserskill.Manager
-	userRepo              interfaces.UserRepository
-	graphRepo             interfaces.RetrieveGraphRepository
-	cfg                   *config.Config
-	modelService          interfaces.ModelService
-	mcpServiceService     interfaces.MCPServiceService
-	mcpManager            *mcp.MCPManager
-	eventBus              *event.EventBus
-	db                    *gorm.DB
-	webSearchService      interfaces.WebSearchService
-	knowledgeBaseService  interfaces.KnowledgeBaseService
-	knowledgeService      interfaces.KnowledgeService
-	fileService           interfaces.FileService
-	chunkService          interfaces.ChunkService
-	duckdb                *sql.DB
-	wikiPageService       interfaces.WikiPageService
+	browserSkill         *browserskill.Manager
+	userRepo             interfaces.UserRepository
+	graphRepo            interfaces.RetrieveGraphRepository
+	cfg                  *config.Config
+	modelService         interfaces.ModelService
+	mcpServiceService    interfaces.MCPServiceService
+	mcpManager           *mcp.MCPManager
+	eventBus             *event.EventBus
+	db                   *gorm.DB
+	webSearchService     interfaces.WebSearchService
+	knowledgeBaseService interfaces.KnowledgeBaseService
+	knowledgeService     interfaces.KnowledgeService
+	fileService          interfaces.FileService
+	chunkService         interfaces.ChunkService
+	duckdb               *sql.DB
+	wikiPageService      interfaces.WikiPageService
+	// decider backs wiki_first.decider_verify. Nil keeps weak pages unverified.
+	decider               interfaces.KnowledgeDecider
 	tenantService         interfaces.TenantService
 	messageService        interfaces.MessageService
 	memoryService         interfaces.MemoryService
@@ -183,8 +185,10 @@ func NewAgentService(
 	operationDispatcher *operations.HandlerDispatcher,
 	customAgentService interfaces.CustomAgentService,
 	collaboration *AgentCollaboration,
+	decider interfaces.KnowledgeDecider,
 ) interfaces.AgentService {
 	svc := &agentService{
+		decider:              decider,
 		customAgentService:   customAgentService,
 		operationDispatcher:  operationDispatcher,
 		browserSkill:         browserSkill,
@@ -1482,7 +1486,7 @@ func (s *agentService) registerTools(
 			}
 			toolToRegister = tools.NewAskUserTool(asker)
 		case tools.ToolSearchKnowledge:
-			toolToRegister = tools.NewSearchKnowledgeTool(
+			searchTool := tools.NewSearchKnowledgeTool(
 				s.knowledgeBaseService,
 				s.knowledgeService,
 				s.chunkService,
@@ -1490,6 +1494,27 @@ func (s *agentService) registerTools(
 				rerankModel,
 				s.cfg,
 			).WithContextImages(config.ChatModelSupportsVision)
+			// Wiki-first (design doc section 6): only mounted when the turn
+			// actually has a wiki knowledge base. Off by config default.
+			if hasWikiKB && s.cfg != nil && s.cfg.WikiFirst.IsAgentEnabled() {
+				retriever := tools.NewWikiFirstRetriever(
+					tools.WikiFirstPolicyFromConfig(s.cfg),
+					s.wikiPageService,
+					s.knowledgeService,
+					wikiScopes,
+				)
+				// Applied inferred edges feed the one-hop wiki expansion. Only
+				// reachable while the inference layer is on, so a disabled MCTS
+				// keeps the no-op fetcher and the pre-change behaviour.
+				if s.cfg.MCTS != nil && s.cfg.MCTS.Enabled && s.db != nil {
+					retriever.WithInferredEdgeFetcher(tools.NewRepoInferredEdgeFetcher(
+						repository.NewInferenceRepository(s.db),
+					))
+				}
+				retriever.WithDecider(s.decider)
+				searchTool = searchTool.WithWikiFirst(retriever)
+			}
+			toolToRegister = searchTool
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:
