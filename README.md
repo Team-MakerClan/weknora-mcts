@@ -471,6 +471,16 @@ Run `docker compose up -d` from the deployment root and confirm that you edited 
 
 Confirm that the services are still running in the original Compose project directory, that the original volumes are being reused, and that database and storage settings were not changed. Do not repeatedly delete volumes while troubleshooting.
 
+## Support the Project
+
+If this distribution saves you time, you can support its maintenance. Thank you.
+
+- WeChat ID: `a7wink_89`
+
+<p align="center">
+  <img src="docs/assets/wechat-pay-qr.png" alt="WeChat Pay QR code" width="240">
+</p>
+
 ## License and Attribution
 
 This distribution is a modified version of [WeKnora](https://github.com/Tencent/WeKnora), Copyright (C) 2026 Tencent, and is licensed under the MIT License.

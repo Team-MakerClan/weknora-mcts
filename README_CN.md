@@ -470,6 +470,16 @@ docker compose up -d --build
 
 确认是否仍在原 Compose 项目目录启动、是否复用了原数据卷，以及数据库名称和存储配置是否被修改。不要通过删除数据卷反复尝试。
 
+## 赞赏支持
+
+如果这个分发版本对你有帮助，欢迎请作者喝杯咖啡，谢谢支持。
+
+- 微信号：`a7wink_89`
+
+<p align="center">
+  <img src="docs/assets/wechat-pay-qr.png" alt="微信收款码" width="240">
+</p>
+
 ## 许可与归属
 
 本分发版本是 [WeKnora](https://github.com/Tencent/WeKnora)（Copyright (C) 2026 Tencent）的修改版本，采用 MIT 许可证。
